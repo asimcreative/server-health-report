@@ -10,8 +10,10 @@ monitoring agent or a deploy script.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Bash 4.2+](https://img.shields.io/badge/bash-4.2%2B-4EAA25.svg)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
-![Tests: bats](https://img.shields.io/badge/tests-bats-orange.svg)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
+
+Output formats: plain text and HTML (there is no Markdown output). Run the
+tests with `npx bats test/`.
 
 - **No agent, no daemon, no dependencies.** It is one file. It reads `/proc`
   and calls `df`, `ps`, `systemctl`, `openssl` and `apt-get` only if they are
