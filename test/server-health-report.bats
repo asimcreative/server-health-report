@@ -251,3 +251,31 @@ write_config() {
     [ "$status" -eq 2 ]
     [[ "$output" == *"[CRIT] mysqld               not running"* ]]
 }
+
+@test "ssl: days left, warning and critical windows, expired and unreachable" {
+    export STUB_SSL_DATES="$FIX/ssl-dates.txt"
+    run bash "$SCRIPT" --checks ssl --ssl "ok.example.com,soon.example.com urgent.example.com:8443,old.example.com,down.example.com,weird.example.com"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"== TLS certificates =="* ]]
+    [[ "$output" == *"[ OK ] ok.example.com       expires in 90 days (2027-03-16)"* ]]
+    [[ "$output" == *"[WARN] soon.example.com     expires in 14 days (2026-12-30)"* ]]
+    [[ "$output" == *"[CRIT] urgent.example.com:8443 expires in 3 days (2026-12-19)"* ]]
+    [[ "$output" == *"[CRIT] old.example.com      EXPIRED on 2026-12-01"* ]]
+    [[ "$output" == *"[WARN] down.example.com     could not fetch the certificate"* ]]
+    [[ "$output" == *"[WARN] weird.example.com    cannot parse the expiry date 'sometime next year'"* ]]
+    grep -q -- '-servername urgent.example.com -connect urgent.example.com:8443' "$STUB_LOG"
+}
+
+@test "ssl: thresholds from config, no domains means no section, bad entries rejected" {
+    export STUB_SSL_DATES="$FIX/ssl-dates.txt"
+    write_config 'SSL_DOMAINS="soon.example.com"' 'SSL_WARN_DAYS=10' 'SSL_CRIT_DAYS=5'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks ssl
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[ OK ] soon.example.com"* ]]
+    run bash "$SCRIPT" --checks ssl
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"TLS certificates"* ]]
+    run bash "$SCRIPT" --checks ssl --ssl "https://example.com/"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"is not a host or host:port"* ]]
+}

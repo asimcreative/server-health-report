@@ -27,6 +27,7 @@ CONFIG_KEYS=(
     LOAD_WARN LOAD_CRIT MEM_WARN MEM_CRIT SWAP_WARN SWAP_CRIT
     DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
     INODE_WARN INODE_CRIT TOP_N SERVICES
+    SSL_DOMAINS SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT
 )
 
 usage() {
@@ -42,6 +43,8 @@ Options:
                            (default: /etc/server-health-report.conf if present)
       --checks LIST        checks to run, comma separated (default: all):
                            $ALL_CHECKS
+      --ssl LIST           certificates to check: "example.com,api.example.com:8443"
+      --services LIST      services to check (default: auto-detect)
   -o, --output FILE        write the report to FILE instead of stdout
   -q, --quiet              print nothing when every check is OK
   -h, --help               show this help
@@ -62,7 +65,7 @@ warn() {
 
 # ---------------------------------------------------------------- settings
 
-ALL_CHECKS="system,memory,disks,inodes,processes,systemd,services"
+ALL_CHECKS="system,memory,disks,inodes,processes,systemd,services,ssl"
 
 set_defaults() {
     FORMAT=text
@@ -85,6 +88,10 @@ set_defaults() {
     # "auto" finds MySQL/MariaDB, Nginx and PHP-FPM; or list units/process
     # names to check, e.g. "nginx mysql php8.3-fpm redis-server"
     SERVICES=auto
+    SSL_DOMAINS="" # "example.com www.example.com mail.example.com:993"
+    SSL_WARN_DAYS=21
+    SSL_CRIT_DAYS=7
+    SSL_TIMEOUT=10 # seconds per certificate
 }
 
 is_config_key() {
@@ -150,6 +157,15 @@ validate_settings() {
         awk -v w="${!w}" -v c="${!c}" 'BEGIN { exit !(w <= c) }' || die "$w (${!w}) must not be above $c (${!c})"
     done
     [[ $TOP_N =~ ^[0-9]+$ ]] || die "TOP_N must be a whole number, not '$TOP_N'"
+    local key
+    for key in SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT; do
+        [[ ${!key} =~ ^[0-9]+$ ]] || die "$key must be a whole number, not '${!key}'"
+    done
+    ((SSL_CRIT_DAYS <= SSL_WARN_DAYS)) || die "SSL_CRIT_DAYS ($SSL_CRIT_DAYS) must not be above SSL_WARN_DAYS ($SSL_WARN_DAYS)"
+    local domain re_domain='^[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+    for domain in ${SSL_DOMAINS//,/ }; do
+        [[ $domain =~ $re_domain ]] || die "SSL_DOMAINS entry '$domain' is not a host or host:port"
+    done
     local item re_item='^/[^=]*=[0-9]+([.][0-9]+)?:[0-9]+([.][0-9]+)?$'
     for item in $DISK_THRESHOLDS; do
         [[ $item =~ $re_item ]] || die "DISK_THRESHOLDS entry '$item' must look like /mount=WARN:CRIT"
@@ -470,6 +486,52 @@ check_services() {
     done
 }
 
+# Prints the notAfter date of the certificate served on host:port.
+cert_end_date() {
+    local host=$1 port=$2 out
+    local -a limit=()
+    command -v timeout >/dev/null 2>&1 && limit=(timeout "$SSL_TIMEOUT")
+    out=$(${limit[@]+"${limit[@]}"} openssl s_client -servername "$host" -connect "$host:$port" </dev/null 2>/dev/null |
+        openssl x509 -noout -enddate 2>/dev/null) || return 1
+    [[ $out == notAfter=* ]] || return 1
+    printf '%s\n' "${out#notAfter=}"
+}
+
+check_ssl() {
+    local s="TLS certificates" item host port end end_s days when
+    [[ -n ${SSL_DOMAINS//[ ,]/} ]] || return 0
+    if ! command -v openssl >/dev/null 2>&1; then
+        add_row "$s" WARN "openssl" "not installed, cannot check certificates"
+        return
+    fi
+    for item in ${SSL_DOMAINS//,/ }; do
+        host=${item%%:*}
+        port=443
+        [[ $item == *:* ]] && port=${item##*:}
+        if ! end=$(cert_end_date "$host" "$port"); then
+            add_row "$s" WARN "$item" "could not fetch the certificate (DNS, firewall or no TLS on port $port?)"
+            continue
+        fi
+        if ! end_s=$(date -d "$end" +%s 2>/dev/null); then
+            add_row "$s" WARN "$item" "cannot parse the expiry date '$end'"
+            continue
+        fi
+        when=$(date -u -d "@$end_s" +%Y-%m-%d)
+        if ((end_s <= NOW)); then
+            add_row "$s" CRIT "$item" "EXPIRED on $when"
+            continue
+        fi
+        days=$(((end_s - NOW) / 86400))
+        if ((days <= SSL_CRIT_DAYS)); then
+            add_row "$s" CRIT "$item" "expires in $days days ($when)"
+        elif ((days <= SSL_WARN_DAYS)); then
+            add_row "$s" WARN "$item" "expires in $days days ($when)"
+        else
+            add_row "$s" OK "$item" "expires in $days days ($when)"
+        fi
+    done
+}
+
 # ---------------------------------------------------------------- output
 
 report_time() {
@@ -521,6 +583,8 @@ parse_args() {
     OPT_CHECKS=""
     OPT_OUTPUT=""
     OPT_QUIET=0
+    OPT_SSL=""
+    OPT_SERVICES=""
     while (($# > 0)); do
         case $1 in
             -f | --format)
@@ -547,6 +611,18 @@ parse_args() {
                 shift 2
                 ;;
             --output=*) OPT_OUTPUT=${1#*=}; shift ;;
+            --ssl)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_SSL=$2
+                shift 2
+                ;;
+            --ssl=*) OPT_SSL=${1#*=}; shift ;;
+            --services)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_SERVICES=$2
+                shift 2
+                ;;
+            --services=*) OPT_SERVICES=${1#*=}; shift ;;
             -q | --quiet) OPT_QUIET=1; shift ;;
             -h | --help) usage; exit "$EXIT_OK" ;;
             -V | --version) echo "$PROG $VERSION"; exit "$EXIT_OK" ;;
@@ -566,6 +642,8 @@ main() {
     apply_env
     [[ -n $OPT_FORMAT ]] && FORMAT=$OPT_FORMAT
     [[ -n $OPT_CHECKS ]] && CHECKS=$OPT_CHECKS
+    [[ -n $OPT_SSL ]] && SSL_DOMAINS=$OPT_SSL
+    [[ -n $OPT_SERVICES ]] && SERVICES=$OPT_SERVICES
     validate_settings
 
     # Overridable for tests and containers.

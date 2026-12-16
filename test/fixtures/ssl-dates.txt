@@ -1,0 +1,5 @@
+ok.example.com:443|Mar 16 12:00:00 2027 GMT
+soon.example.com:443|Dec 30 10:00:00 2026 GMT
+urgent.example.com:8443|Dec 19 10:00:00 2026 GMT
+old.example.com:443|Dec  1 00:00:00 2026 GMT
+weird.example.com:443|sometime next year

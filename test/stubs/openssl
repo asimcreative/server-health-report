@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Test stub for openssl. Never opens a network connection.
+#   "s_client -connect HOST:PORT" prints a fake certificate naming HOST:PORT
+#   "x509 -noout -enddate" reads it and prints the matching date from
+#   STUB_SSL_DATES (lines "host:port|notAfter text"); unknown hosts fail.
+printf 'openssl %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+case "$1" in
+    s_client)
+        target=""
+        while (($# > 0)); do
+            [[ "$1" == -connect ]] && target="$2"
+            shift
+        done
+        grep -q "^${target}|" "${STUB_SSL_DATES:-/dev/null}" 2>/dev/null || exit 1
+        echo "-----BEGIN CERTIFICATE----- stub $target"
+        ;;
+    x509)
+        read -r _ _ _ target || exit 1
+        line=$(grep "^${target}|" "${STUB_SSL_DATES:-/dev/null}" 2>/dev/null) || exit 1
+        echo "notAfter=${line#*|}"
+        ;;
+    *)
+        echo "openssl stub: unsupported command $1" >&2
+        exit 1
+        ;;
+esac
