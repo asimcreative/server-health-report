@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub for Ubuntu's /usr/lib/update-notifier/apt-check.
+#   STUB_APT_CHECK  "total;security" written to stderr, like the real one
+printf 'apt-check %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+printf '%s' "${STUB_APT_CHECK:-0;0}" >&2

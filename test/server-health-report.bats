@@ -29,6 +29,9 @@ setup() {
     export STUB_DF_K="$FIX/df-k.txt"
     export STUB_DF_I="$FIX/df-i.txt"
     export STUB_PS="$FIX/ps.txt"
+    export STUB_APT_SIM="$FIX/apt-upgrade-sim.txt"
+    export HEALTH_APT_CHECK="$T/no-apt-check"
+    export HEALTH_REBOOT_FILE="$T/reboot-required"
     export STUB_LOG="$T/stub.log"
     : >"$STUB_LOG"
 }
@@ -278,4 +281,35 @@ write_config() {
     run bash "$SCRIPT" --checks ssl --ssl "https://example.com/"
     [ "$status" -eq 3 ]
     [[ "$output" == *"is not a host or host:port"* ]]
+}
+
+@test "updates: off by default, counted from an apt-get simulation when enabled" {
+    run bash "$SCRIPT"
+    [[ "$output" != *"== Updates =="* ]]
+    run bash "$SCRIPT" --checks updates
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[WARN] Security updates     2 pending"* ]]
+    [[ "$output" == *"       All updates          4 pending"* ]]
+    grep -q 'apt-get -s -o Debug::NoLocking=true upgrade' "$STUB_LOG"
+    write_config 'UPDATES_WARN=3'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks updates
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[ OK ] Security updates     2 pending"* ]]
+}
+
+@test "updates: Ubuntu apt-check, reboot-required flag and failures" {
+    cp "$STUBS/apt-check" "$T/no-apt-check"
+    touch "$HEALTH_REBOOT_FILE"
+    STUB_APT_CHECK='17;0' run bash "$SCRIPT" --check-updates --checks updates
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ OK ] Security updates     0 pending"* ]]
+    [[ "$output" == *"       All updates          17 pending"* ]]
+    [[ "$output" == *"[WARN] Reboot               required to finish installed updates"* ]]
+    rm -f "$T/no-apt-check" "$HEALTH_REBOOT_FILE"
+    STUB_APT_FAIL=1 run bash "$SCRIPT" --checks updates
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"apt-get -s upgrade failed"* ]]
+    write_config 'CHECK_UPDATES=1'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks system,updates
+    [[ "$output" == *"== Updates =="* ]]
 }

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub for apt-get: "-s upgrade" prints a recorded simulation.
+#   STUB_APT_SIM   file printed for the simulation
+#   STUB_APT_FAIL  if 1, fail like a broken dpkg state
+printf 'apt-get %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+[[ "${STUB_APT_FAIL:-0}" == 1 ]] && { echo "E: dpkg was interrupted" >&2; exit 100; }
+[[ " $* " == *" -s "* ]] || { echo "apt-get stub: only simulations are allowed" >&2; exit 1; }
+cat "${STUB_APT_SIM:?STUB_APT_SIM not set}"

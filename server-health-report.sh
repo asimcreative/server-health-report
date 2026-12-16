@@ -28,6 +28,7 @@ CONFIG_KEYS=(
     DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
     INODE_WARN INODE_CRIT TOP_N SERVICES
     SSL_DOMAINS SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT
+    CHECK_UPDATES UPDATES_WARN
 )
 
 usage() {
@@ -41,10 +42,11 @@ Options:
   -f, --format text|html   output format (default: text)
   -c, --config FILE        KEY=VALUE settings file
                            (default: /etc/server-health-report.conf if present)
-      --checks LIST        checks to run, comma separated (default: all):
+      --checks LIST        checks to run, comma separated (default: all but updates):
                            $ALL_CHECKS
       --ssl LIST           certificates to check: "example.com,api.example.com:8443"
       --services LIST      services to check (default: auto-detect)
+      --check-updates      also count pending apt (security) updates
   -o, --output FILE        write the report to FILE instead of stdout
   -q, --quiet              print nothing when every check is OK
   -h, --help               show this help
@@ -65,12 +67,13 @@ warn() {
 
 # ---------------------------------------------------------------- settings
 
-ALL_CHECKS="system,memory,disks,inodes,processes,systemd,services,ssl"
+ALL_CHECKS="system,memory,disks,inodes,processes,systemd,services,ssl,updates"
+DEFAULT_CHECKS="system,memory,disks,inodes,processes,systemd,services,ssl"
 
 set_defaults() {
     FORMAT=text
     REPORT_TITLE="Server health report"
-    CHECKS=$ALL_CHECKS
+    CHECKS=$DEFAULT_CHECKS
     LOAD_WARN=1.0 # 5-minute load average per CPU
     LOAD_CRIT=2.0
     MEM_WARN=85 # percent of RAM in use (excluding cache)
@@ -92,6 +95,8 @@ set_defaults() {
     SSL_WARN_DAYS=21
     SSL_CRIT_DAYS=7
     SSL_TIMEOUT=10 # seconds per certificate
+    CHECK_UPDATES=0 # 1 adds the apt "updates" check to the default checks
+    UPDATES_WARN=1  # pending security updates that make it a warning (0: never)
 }
 
 is_config_key() {
@@ -157,6 +162,8 @@ validate_settings() {
         awk -v w="${!w}" -v c="${!c}" 'BEGIN { exit !(w <= c) }' || die "$w (${!w}) must not be above $c (${!c})"
     done
     [[ $TOP_N =~ ^[0-9]+$ ]] || die "TOP_N must be a whole number, not '$TOP_N'"
+    [[ $UPDATES_WARN =~ ^[0-9]+$ ]] || die "UPDATES_WARN must be a whole number, not '$UPDATES_WARN'"
+    [[ $CHECK_UPDATES == [01] ]] || die "CHECK_UPDATES must be 0 or 1, not '$CHECK_UPDATES'"
     local key
     for key in SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT; do
         [[ ${!key} =~ ^[0-9]+$ ]] || die "$key must be a whole number, not '${!key}'"
@@ -532,6 +539,38 @@ check_ssl() {
     done
 }
 
+check_updates() {
+    local s="Updates" out total="" security="" st=OK
+    local apt_check=${HEALTH_APT_CHECK:-/usr/lib/update-notifier/apt-check}
+    # Ubuntu's apt-check prints "total;security" on stderr and is quick.
+    if [[ -x $apt_check ]]; then
+        out=$("$apt_check" 2>&1 >/dev/null)
+        if [[ $out =~ ^([0-9]+)\;([0-9]+)$ ]]; then
+            total=${BASH_REMATCH[1]}
+            security=${BASH_REMATCH[2]}
+        fi
+    fi
+    # Debian and others: simulate an upgrade (no root needed, nothing changes).
+    if [[ -z $security ]] && command -v apt-get >/dev/null 2>&1; then
+        if ! out=$(apt-get -s -o Debug::NoLocking=true upgrade 2>/dev/null); then
+            add_row "$s" WARN "Updates" "apt-get -s upgrade failed"
+            return
+        fi
+        total=$(grep -c '^Inst ' <<<"$out")
+        security=$(grep '^Inst ' <<<"$out" | grep -ci 'security')
+    fi
+    if [[ -z $security ]]; then
+        add_row "$s" INFO "Updates" "not an apt-based system, skipped"
+        return
+    fi
+    ((UPDATES_WARN > 0 && security >= UPDATES_WARN)) && st=WARN
+    add_row "$s" "$st" "Security updates" "$security pending"
+    add_row "$s" INFO "All updates" "$total pending"
+    if [[ -e ${HEALTH_REBOOT_FILE:-/var/run/reboot-required} ]]; then
+        add_row "$s" WARN "Reboot" "required to finish installed updates"
+    fi
+}
+
 # ---------------------------------------------------------------- output
 
 report_time() {
@@ -585,6 +624,7 @@ parse_args() {
     OPT_QUIET=0
     OPT_SSL=""
     OPT_SERVICES=""
+    OPT_UPDATES=0
     while (($# > 0)); do
         case $1 in
             -f | --format)
@@ -623,6 +663,7 @@ parse_args() {
                 shift 2
                 ;;
             --services=*) OPT_SERVICES=${1#*=}; shift ;;
+            --check-updates) OPT_UPDATES=1; shift ;;
             -q | --quiet) OPT_QUIET=1; shift ;;
             -h | --help) usage; exit "$EXIT_OK" ;;
             -V | --version) echo "$PROG $VERSION"; exit "$EXIT_OK" ;;
@@ -644,6 +685,8 @@ main() {
     [[ -n $OPT_CHECKS ]] && CHECKS=$OPT_CHECKS
     [[ -n $OPT_SSL ]] && SSL_DOMAINS=$OPT_SSL
     [[ -n $OPT_SERVICES ]] && SERVICES=$OPT_SERVICES
+    ((OPT_UPDATES)) && CHECK_UPDATES=1
+    if [[ -z $OPT_CHECKS && $CHECK_UPDATES == 1 && ,$CHECKS, != *,updates,* ]]; then CHECKS+=",updates"; fi
     validate_settings
 
     # Overridable for tests and containers.
