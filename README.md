@@ -121,8 +121,8 @@ Checked: 2026-12-16 10:00:00 +0000
 [CRIT] php8.3-fpm           inactive
 
 == TLS certificates ==
-[ OK ] ok.example.com       expires in 90 days (2027-03-16)
-[WARN] soon.example.com     expires in 14 days (2026-12-30)
+[ OK ] ok.example.com          expires in 90 days (2027-03-16)
+[WARN] soon.example.com        expires in 14 days (2026-12-30)
 [CRIT] urgent.example.com:8443 expires in 3 days (2026-12-19)
 
 Problems:

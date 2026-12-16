@@ -260,13 +260,24 @@ write_config() {
     run bash "$SCRIPT" --checks ssl --ssl "ok.example.com,soon.example.com urgent.example.com:8443,old.example.com,down.example.com,weird.example.com"
     [ "$status" -eq 2 ]
     [[ "$output" == *"== TLS certificates =="* ]]
-    [[ "$output" == *"[ OK ] ok.example.com       expires in 90 days (2027-03-16)"* ]]
-    [[ "$output" == *"[WARN] soon.example.com     expires in 14 days (2026-12-30)"* ]]
+    [[ "$output" == *"[ OK ] ok.example.com          expires in 90 days (2027-03-16)"* ]]
+    [[ "$output" == *"[WARN] soon.example.com        expires in 14 days (2026-12-30)"* ]]
     [[ "$output" == *"[CRIT] urgent.example.com:8443 expires in 3 days (2026-12-19)"* ]]
-    [[ "$output" == *"[CRIT] old.example.com      EXPIRED on 2026-12-01"* ]]
-    [[ "$output" == *"[WARN] down.example.com     could not fetch the certificate"* ]]
-    [[ "$output" == *"[WARN] weird.example.com    cannot parse the expiry date 'sometime next year'"* ]]
+    [[ "$output" == *"[CRIT] old.example.com         EXPIRED on 2026-12-01"* ]]
+    [[ "$output" == *"[WARN] down.example.com        could not fetch the certificate"* ]]
+    [[ "$output" == *"[WARN] weird.example.com       cannot parse the expiry date 'sometime next year'"* ]]
     grep -q -- '-servername urgent.example.com -connect urgent.example.com:8443' "$STUB_LOG"
+}
+
+@test "text: the label column widens for long labels, up to 40 characters" {
+    export STUB_SSL_DATES="$FIX/ssl-dates.txt"
+    long="a-very-long-subdomain-name-for-testing.example.com"
+    run bash "$SCRIPT" --checks memory,ssl --ssl "ok.example.com,$long"
+    # other sections keep the 20 column default
+    [[ "$output" == *"[ OK ] RAM                  50% used"* ]]
+    # the longest label is wider than 40, so the column stops at 40
+    [[ "$output" == *"[ OK ] ok.example.com                           expires in 90 days"* ]]
+    [[ "$output" == *"[WARN] $long could not fetch the certificate"* ]]
 }
 
 @test "ssl: thresholds from config, no domains means no section, bad entries rejected" {

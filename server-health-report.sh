@@ -595,12 +595,19 @@ summary_line() {
 }
 
 render_text() {
-    local section row sec st label value tag p
+    local section row sec st label value tag p width
     printf '%s: %s\n' "$REPORT_TITLE" "$HOST"
     printf 'Status: %s\n' "$(summary_line)"
     printf 'Checked: %s\n' "$(report_time)"
     for section in "${SECTIONS[@]}"; do
         printf '\n== %s ==\n' "$section"
+        # Align values per section: at least 20 columns, at most 40.
+        width=20
+        for row in "${ROWS[@]}"; do
+            IFS=$'\t' read -r sec _ label _ <<<"$row"
+            [[ $sec == "$section" ]] && ((${#label} > width)) && width=${#label}
+        done
+        ((width > 40)) && width=40
         for row in "${ROWS[@]}"; do
             IFS=$'\t' read -r sec st label value <<<"$row"
             [[ $sec == "$section" ]] || continue
@@ -610,7 +617,7 @@ render_text() {
                 CRIT) tag='[CRIT]' ;;
                 *) tag='      ' ;;
             esac
-            printf '%s %-20s %s\n' "$tag" "$label" "$value"
+            printf '%s %-*s %s\n' "$tag" "$width" "$label" "$value"
         done
     done
     if ((${#PROBLEMS[@]} > 0)); then
