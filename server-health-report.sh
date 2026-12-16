@@ -26,7 +26,7 @@ CONFIG_KEYS=(
     FORMAT REPORT_TITLE CHECKS
     LOAD_WARN LOAD_CRIT MEM_WARN MEM_CRIT SWAP_WARN SWAP_CRIT
     DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
-    INODE_WARN INODE_CRIT TOP_N
+    INODE_WARN INODE_CRIT TOP_N SERVICES
 )
 
 usage() {
@@ -62,7 +62,7 @@ warn() {
 
 # ---------------------------------------------------------------- settings
 
-ALL_CHECKS="system,memory,disks,inodes,processes,systemd"
+ALL_CHECKS="system,memory,disks,inodes,processes,systemd,services"
 
 set_defaults() {
     FORMAT=text
@@ -82,6 +82,9 @@ set_defaults() {
     INODE_WARN=80
     INODE_CRIT=90
     TOP_N=5 # processes listed by CPU and by memory
+    # "auto" finds MySQL/MariaDB, Nginx and PHP-FPM; or list units/process
+    # names to check, e.g. "nginx mysql php8.3-fpm redis-server"
+    SERVICES=auto
 }
 
 is_config_key() {
@@ -243,7 +246,7 @@ cpu_count() {
 }
 
 check_system() {
-    local s="System" os kernel up cpus l1 l5 l15 rest per
+    local s="System" os kernel up cpus l1 l5 l15 per
     add_row "$s" INFO "Host" "$HOST"
     os=$(os_name)
     [[ -n $os ]] && add_row "$s" INFO "OS" "$os"
@@ -255,7 +258,7 @@ check_system() {
     fi
     cpus=$(cpu_count)
     add_row "$s" INFO "CPUs" "$cpus"
-    if [[ -r $PROC/loadavg ]] && read -r l1 l5 l15 rest <"$PROC/loadavg"; then
+    if [[ -r $PROC/loadavg ]] && read -r l1 l5 l15 _ <"$PROC/loadavg"; then
         per=$(awk -v l="$l5" -v c="$cpus" 'BEGIN { printf "%.2f", l / (c > 0 ? c : 1) }')
         add_row "$s" "$(level "$per" "$LOAD_WARN" "$LOAD_CRIT")" "Load average" "$l1 $l5 $l15 (5 min: $per per CPU)"
     else
@@ -348,8 +351,8 @@ human_count() {
 }
 
 check_inodes() {
-    local s="Inodes" fs total used free cap mount pct seen=" " rows=0
-    while IFS=$'\t' read -r fs total used free cap mount; do
+    local s="Inodes" fs total used cap mount pct seen=" " rows=0
+    while IFS=$'\t' read -r fs total used _ cap mount; do
         skip_mount "$fs" "$mount" && continue
         # btrfs, ZFS and some network filesystems do not report inodes.
         [[ $total =~ ^[0-9]+$ ]] && ((total > 0)) || continue
@@ -408,6 +411,63 @@ check_systemd() {
         count=$((count + 1))
     done < <(awk '{ u = $1; if (u == "●" || u == "*" || u == "x") u = $2; if (u != "") print u }' <<<"$out")
     ((count > 0)) || add_row "$s" OK "Failed units" "none"
+}
+
+systemd_usable() {
+    has_systemctl && "$SYSTEMCTL" list-unit-files --type=service --no-legend >/dev/null 2>&1
+}
+
+# Reports one systemd unit: active -> OK, enabled but not active -> CRIT,
+# disabled and not active -> INFO (switched off on purpose).
+report_unit() {
+    local unit=$1 enabled=${2:-enabled} state
+    state=$("$SYSTEMCTL" is-active "$unit" 2>/dev/null)
+    state=${state%%$'\n'*}
+    if [[ $state == active ]]; then
+        add_row "Services" OK "${unit%.service}" "active"
+    elif [[ $enabled == disabled ]]; then
+        add_row "Services" INFO "${unit%.service}" "${state:-inactive} (disabled)"
+    else
+        add_row "Services" CRIT "${unit%.service}" "${state:-unknown}"
+    fi
+}
+
+check_services() {
+    local s="Services" name unit enabled found=0
+    local auto_re='^(mysql|mysqld|mariadb|nginx|php[0-9.]*-fpm)\.service$'
+    if [[ $SERVICES == auto ]]; then
+        if systemd_usable; then
+            while read -r unit enabled _; do
+                [[ $unit =~ $auto_re ]] || continue
+                # MariaDB installs mysql/mysqld aliases; masked units are off on purpose.
+                [[ $enabled == alias || $enabled == masked ]] && continue
+                report_unit "$unit" "$enabled"
+                found=1
+            done < <("$SYSTEMCTL" list-unit-files --type=service --no-legend 2>/dev/null)
+        else
+            for name in mysqld mariadbd nginx; do
+                if pgrep -x "$name" >/dev/null 2>&1; then
+                    add_row "$s" OK "$name" "running"
+                    found=1
+                fi
+            done
+            if pgrep -f '^php-fpm: master' >/dev/null 2>&1; then
+                add_row "$s" OK "php-fpm" "running"
+                found=1
+            fi
+        fi
+        ((found)) || add_row "$s" INFO "Services" "no MySQL/MariaDB, Nginx or PHP-FPM found"
+        return
+    fi
+    for name in ${SERVICES//,/ }; do
+        if systemd_usable; then
+            report_unit "$name"
+        elif pgrep -x "$name" >/dev/null 2>&1; then
+            add_row "$s" OK "$name" "running"
+        else
+            add_row "$s" CRIT "$name" "not running"
+        fi
+    done
 }
 
 # ---------------------------------------------------------------- output

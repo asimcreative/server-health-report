@@ -2,7 +2,7 @@
 # Test stub for systemctl.
 #   STUB_FAILED_UNITS   file printed for "systemctl --failed" (may be empty)
 #   STUB_ACTIVE_UNITS   space separated units that "is-active" reports active
-#   STUB_UNIT_FILES     space separated units listed by "list-unit-files"
+#   STUB_UNIT_FILES     space separated "unit[:state]" for "list-unit-files"
 #   STUB_SYSTEMD_DOWN   if 1, behave like a container without systemd
 #   STUB_NO_PLAIN       if 1, reject --plain like systemd < 230
 printf 'systemctl %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
@@ -31,7 +31,11 @@ case "$1" in
         exit 3
         ;;
     list-unit-files)
-        for u in ${STUB_UNIT_FILES:-}; do printf '%s enabled enabled\n' "$u"; done
+        for u in ${STUB_UNIT_FILES:-}; do
+            state=enabled
+            [[ "$u" == *:* ]] && state=${u#*:}
+            printf '%s %s enabled\n' "${u%%:*}" "$state"
+        done
         exit 0
         ;;
 esac

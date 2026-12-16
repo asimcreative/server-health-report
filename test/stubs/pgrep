@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Test stub for pgrep.
+#   STUB_PROCS  space separated process names that are "running";
+#               "php-fpm:master" stands for the PHP-FPM master process
+printf 'pgrep %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+case "$1" in
+    -x)
+        for p in ${STUB_PROCS:-}; do [[ "$p" == "$2" ]] && { echo 4242; exit 0; }; done
+        ;;
+    -f)
+        for p in ${STUB_PROCS:-}; do [[ "${p/:/: }" =~ $2 ]] && { echo 4243; exit 0; }; done
+        ;;
+esac
+exit 1

@@ -218,3 +218,36 @@ write_config() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"systemctl not found"* ]]
 }
+
+@test "services: auto-detects MySQL/MariaDB, Nginx and PHP-FPM units" {
+    export STUB_UNIT_FILES="cron.service mariadb.service mysql.service:alias mysqld.service:alias nginx.service php8.3-fpm.service php8.1-fpm.service:disabled ssh.service"
+    export STUB_ACTIVE_UNITS="mariadb nginx cron"
+    run bash "$SCRIPT" --checks services
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[ OK ] mariadb              active"* ]]
+    [[ "$output" == *"[ OK ] nginx                active"* ]]
+    [[ "$output" == *"[CRIT] php8.3-fpm           inactive"* ]]
+    [[ "$output" == *"       php8.1-fpm           inactive (disabled)"* ]]
+    [[ "$output" != *"mysql "* ]]
+    [[ "$output" != *"cron"* ]]
+}
+
+@test "services: explicit list, and process fallback without systemd" {
+    export STUB_UNIT_FILES="nginx.service redis-server.service"
+    export STUB_ACTIVE_UNITS="nginx"
+    HEALTH_SERVICES="nginx,redis-server" run bash "$SCRIPT" --checks services
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[ OK ] nginx                active"* ]]
+    [[ "$output" == *"[CRIT] redis-server         inactive"* ]]
+
+    export STUB_SYSTEMD_DOWN=1
+    STUB_PROCS="nginx php-fpm:master" run bash "$SCRIPT" --checks services
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[ OK ] nginx                running"* ]]
+    [[ "$output" == *"[ OK ] php-fpm              running"* ]]
+    STUB_PROCS="" run bash "$SCRIPT" --checks services
+    [[ "$output" == *"no MySQL/MariaDB, Nginx or PHP-FPM found"* ]]
+    STUB_PROCS="nginx" HEALTH_SERVICES="nginx mysqld" run bash "$SCRIPT" --checks services
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[CRIT] mysqld               not running"* ]]
+}
