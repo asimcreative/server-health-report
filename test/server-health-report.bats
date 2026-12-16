@@ -52,7 +52,7 @@ write_config() {
     [[ "$output" == *"Usage: server-health-report"* ]]
     run bash "$SCRIPT" --version
     [ "$status" -eq 0 ]
-    [ "$output" = "server-health-report 1.0.0" ]
+    [ "$output" = "server-health-report 1.0.1" ]
 }
 
 @test "system and memory on a healthy host" {
