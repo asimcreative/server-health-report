@@ -1,0 +1,14 @@
+# Local configuration may contain webhook URLs or tokens used by ALERT_CMD
+server-health-report.conf
+*.local.conf
+
+# Reports
+*.html
+report*.txt
+
+# Tooling
+node_modules/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
