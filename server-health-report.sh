@@ -232,7 +232,7 @@ level() {
 human_kb() {
     awk -v k="$1" 'BEGIN {
         split("K M G T P", u, " "); i = 1; v = k + 0
-        while (v >= 1024 && i < 5) { v /= 1024; i++ }
+        while (v >= 1023.5 && i < 5) { v /= 1024; i++ }
         if (i == 1) printf "%dK", v; else printf (v < 10 ? "%.1f%s" : "%.0f%s"), v, u[i]
     }'
 }
@@ -614,6 +614,74 @@ render_text() {
     fi
 }
 
+# HTML email body: one self-contained document with inline styles, because
+# most mail clients ignore <style> blocks. All text is escaped in awk.
+render_html() {
+    local row p
+    {
+        printf 'META\t%s\t%s\t%s\t%s\t%s\n' "$(clean_field "$REPORT_TITLE")" "$(clean_field "$HOST")" \
+            "$(summary_line)" "$(report_time)" "$(status_name "$WORST")"
+        for p in "${PROBLEMS[@]}"; do printf 'PROBLEM\t%s\n' "$p"; done
+        for row in "${ROWS[@]}"; do printf 'ROW\t%s\n' "$row"; done
+    } | awk -F'\t' -v version="$VERSION" '
+        function esc(s) {
+            gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s)
+            gsub(/"/, "\\&quot;", s); gsub(/\047/, "\\&#39;", s)
+            return s
+        }
+        function color(st) {
+            if (st == "OK") return "#1a7f37"
+            if (st == "WARN") return "#9a6700"
+            if (st == "CRIT") return "#cf222e"
+            return "#656d76"
+        }
+        function badge(st) {
+            if (st != "OK" && st != "WARN" && st != "CRIT") return ""
+            return "<span style=\"display:inline-block;min-width:38px;padding:1px 6px;border-radius:10px;font-size:11px;font-weight:600;text-align:center;color:#fff;background:" color(st) ";\">" st "</span>"
+        }
+        $1 == "META" { title = $2; host = $3; summary = $4; when = $5; worst = $6; next }
+        $1 == "PROBLEM" { problems[++np] = $2; next }
+        $1 == "ROW" {
+            if (!($2 in seen)) { seen[$2] = 1; order[++ns] = $2 }
+            n = ++count[$2]
+            st[$2, n] = $3; label[$2, n] = $4; value[$2, n] = $5
+        }
+        END {
+            td = "padding:6px 8px;border-top:1px solid #eaeef2;vertical-align:top;"
+            print "<!DOCTYPE html>"
+            print "<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            print "<title>" esc(title) ": " esc(host) " " worst "</title></head>"
+            print "<body style=\"margin:0;padding:24px 12px;background:#f6f8fa;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1f2328;\">"
+            print "<div style=\"max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d0d7de;border-radius:8px;overflow:hidden;\">"
+            print "<div style=\"padding:16px 20px;background:" color(worst) ";color:#ffffff;\">"
+            print "<div style=\"font-size:18px;font-weight:600;\">" esc(title) ": " esc(host) "</div>"
+            print "<div style=\"font-size:14px;margin-top:4px;\">Status: " esc(summary) "</div>"
+            print "<div style=\"font-size:12px;margin-top:2px;\">Checked: " esc(when) "</div>"
+            print "</div>"
+            print "<div style=\"padding:4px 20px 20px;\">"
+            if (np > 0) {
+                print "<h2 style=\"font-size:15px;margin:20px 0 8px;\">Problems</h2>"
+                print "<ul style=\"margin:0;padding-left:20px;font-size:13px;\">"
+                for (i = 1; i <= np; i++) print "<li>" esc(problems[i]) "</li>"
+                print "</ul>"
+            }
+            for (i = 1; i <= ns; i++) {
+                sec = order[i]
+                print "<h2 style=\"font-size:15px;margin:20px 0 8px;\">" esc(sec) "</h2>"
+                print "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">"
+                for (j = 1; j <= count[sec]; j++) {
+                    print "<tr><td style=\"" td "width:52px;\">" badge(st[sec, j]) "</td>" \
+                        "<td style=\"" td "font-weight:600;white-space:nowrap;\">" esc(label[sec, j]) "</td>" \
+                        "<td style=\"" td "\">" esc(value[sec, j]) "</td></tr>"
+                }
+                print "</table>"
+            }
+            print "</div>"
+            print "<div style=\"padding:12px 20px;font-size:11px;color:#656d76;border-top:1px solid #d0d7de;\">server-health-report " esc(version) "</div>"
+            print "</div></body></html>"
+        }'
+}
+
 # ---------------------------------------------------------------- main
 
 parse_args() {
@@ -702,7 +770,11 @@ main() {
     done
 
     local report
-    report=$(render_text)
+    if [[ $FORMAT == html ]]; then
+        report=$(render_html)
+    else
+        report=$(render_text)
+    fi
 
     if ((OPT_QUIET && WORST == 0)); then
         :

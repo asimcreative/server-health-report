@@ -313,3 +313,28 @@ write_config() {
     run bash "$SCRIPT" -c "$T/test.conf" --checks system,updates
     [[ "$output" == *"== Updates =="* ]]
 }
+
+@test "html: a complete, escaped email body with status colours" {
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    export HEALTH_HOSTNAME='web<1>&"co"'
+    run bash "$SCRIPT" --format html --checks system,memory,disks
+    [ "$status" -eq 2 ]
+    [[ "${lines[0]}" == "<!DOCTYPE html>" ]]
+    [[ "$output" == *"</body></html>" ]]
+    [[ "$output" == *"Server health report: web&lt;1&gt;&amp;&quot;co&quot;</div>"* ]]
+    [[ "$output" != *"web<1>"* ]]
+    [[ "$output" == *"background:#cf222e;color:#ffffff;"* ]]
+    [[ "$output" == *"Status: CRIT (4 critical, 1 warning)"* ]]
+    [[ "$output" == *"<li>CRIT /var/lib/mysql: 95% used"* ]]
+    [[ "$output" == *">Swap</td><td"*"90% used (922M of 1.0G)</td>"* ]]
+    [ "$(grep -o '<table ' <<<"$output" | wc -l)" -eq 3 ]
+    [ "$(grep -o '<tr>' <<<"$output" | wc -l)" -eq 11 ]
+}
+
+@test "html: a healthy host gets a green header and no problem list" {
+    HEALTH_FORMAT=html run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"background:#1a7f37;color:#ffffff;"* ]]
+    [[ "$output" == *"Status: OK</div>"* ]]
+    [[ "$output" != *"Problems"* ]]
+}
