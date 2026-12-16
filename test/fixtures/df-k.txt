@@ -1,0 +1,10 @@
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+udev               4004564         0   4004564       0% /dev
+tmpfs               804916      1584    803332       1% /run
+/dev/sda1         50620216  21462580  26569560      45% /
+tmpfs              4024576         0   4024576       0% /dev/shm
+/dev/sdb1        103081248  92772920   5045024      95% /var/lib/mysql
+/dev/sdc1         51475068  42211556   6625000      87% /srv/backup files
+/dev/loop0           65536     65536         0     100% /snap/core20/2318
+overlay           50620216  21462580  26569560      45% /var/lib/docker/overlay2/3f1c/merged
+/dev/sda1         50620216  21462580  26569560      45% /

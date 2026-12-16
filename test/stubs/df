@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Test stub for df. Prints a fixture instead of real filesystems.
+#   STUB_DF_K   file printed for "df -P -k"
+#   STUB_DF_I   file printed for "df -P -i"
+#   STUB_DF_FAIL  if 1, fail like a hung NFS mount would
+printf 'df %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+[[ "${STUB_DF_FAIL:-0}" == 1 ]] && { echo "df: /mnt/nfs: Stale file handle" >&2; exit 1; }
+case " $* " in
+    *" -i "*) cat "${STUB_DF_I:?STUB_DF_I not set}" ;;
+    *) cat "${STUB_DF_K:?STUB_DF_K not set}" ;;
+esac

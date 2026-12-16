@@ -23,6 +23,8 @@ EXIT_UNKNOWN=3
 CONFIG_KEYS=(
     FORMAT REPORT_TITLE CHECKS
     LOAD_WARN LOAD_CRIT MEM_WARN MEM_CRIT SWAP_WARN SWAP_CRIT
+    DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
+    INODE_WARN INODE_CRIT
 )
 
 usage() {
@@ -58,7 +60,7 @@ warn() {
 
 # ---------------------------------------------------------------- settings
 
-ALL_CHECKS="system,memory"
+ALL_CHECKS="system,memory,disks,inodes"
 
 set_defaults() {
     FORMAT=text
@@ -70,6 +72,13 @@ set_defaults() {
     MEM_CRIT=95
     SWAP_WARN=50
     SWAP_CRIT=80
+    DISK_WARN=80 # percent used per mount
+    DISK_CRIT=90
+    DISK_THRESHOLDS="" # per mount: "/var/lib/mysql=70:85 /backup=95:98"
+    DISK_EXCLUDE_FS='^(tmpfs|devtmpfs|udev|overlay|shm|none|squashfs|efivarfs|cgroup2?)$'
+    DISK_EXCLUDE_MOUNTS='^/(dev|proc|sys|run|snap)(/|$)|^/var/lib/docker/'
+    INODE_WARN=80
+    INODE_CRIT=90
 }
 
 is_config_key() {
@@ -127,12 +136,16 @@ is_number() {
 validate_settings() {
     local pair w c
     case $FORMAT in text | html) ;; *) die "format must be text or html, not '$FORMAT'" ;; esac
-    for pair in LOAD MEM SWAP; do
+    for pair in LOAD MEM SWAP DISK INODE; do
         w="${pair}_WARN"
         c="${pair}_CRIT"
         is_number "${!w}" || die "$w must be a number, not '${!w}'"
         is_number "${!c}" || die "$c must be a number, not '${!c}'"
         awk -v w="${!w}" -v c="${!c}" 'BEGIN { exit !(w <= c) }' || die "$w (${!w}) must not be above $c (${!c})"
+    done
+    local item re_item='^/[^=]*=[0-9]+([.][0-9]+)?:[0-9]+([.][0-9]+)?$'
+    for item in $DISK_THRESHOLDS; do
+        [[ $item =~ $re_item ]] || die "DISK_THRESHOLDS entry '$item' must look like /mount=WARN:CRIT"
     done
     local check
     for check in ${CHECKS//,/ }; do
@@ -277,6 +290,74 @@ check_memory() {
     else
         add_row "$s" INFO "Swap" "none configured"
     fi
+}
+
+# df -P keeps one line per filesystem. Prints tab separated fields with the
+# mount point last (it may contain spaces). $1 is -k (blocks) or -i (inodes).
+df_rows() {
+    df -P "$1" 2>/dev/null | awk 'NR > 1 && NF >= 6 {
+        m = $6; for (i = 7; i <= NF; i++) m = m " " $i
+        print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\t" m
+    }'
+}
+
+# Prints "WARN CRIT" for a mount point, honouring DISK_THRESHOLDS.
+disk_thresholds() {
+    local item
+    for item in $DISK_THRESHOLDS; do
+        if [[ ${item%%=*} == "$1" ]]; then
+            item=${item#*=}
+            echo "${item%%:*} ${item#*:}"
+            return
+        fi
+    done
+    echo "$DISK_WARN $DISK_CRIT"
+}
+
+skip_mount() {
+    [[ $1 =~ $DISK_EXCLUDE_FS || $2 =~ $DISK_EXCLUDE_MOUNTS ]]
+}
+
+check_disks() {
+    local s="Disks" fs size used avail cap mount pct w c seen=" " rows=0
+    while IFS=$'\t' read -r fs size used avail cap mount; do
+        skip_mount "$fs" "$mount" && continue
+        [[ $size =~ ^[0-9]+$ ]] && ((size > 0)) || continue
+        [[ $seen == *" $mount "* ]] && continue # bind mounts show up twice
+        seen+="$mount "
+        pct=${cap%\%}
+        [[ $pct =~ ^[0-9]+$ ]] || pct=$(((used * 100 + size - 1) / size))
+        read -r w c < <(disk_thresholds "$mount")
+        add_row "$s" "$(level "$pct" "$w" "$c")" "$mount" \
+            "${pct}% used ($(human_kb "$used") of $(human_kb "$size"), $(human_kb "$avail") free) on $fs"
+        rows=$((rows + 1))
+    done < <(df_rows -k)
+    ((rows > 0)) || add_row "$s" WARN "Disks" "df returned no usable filesystems"
+}
+
+human_count() {
+    awk -v n="$1" 'BEGIN {
+        if (n >= 1000000) printf "%.1fM", n / 1000000
+        else if (n >= 1000) printf "%.1fK", n / 1000
+        else printf "%d", n
+    }'
+}
+
+check_inodes() {
+    local s="Inodes" fs total used free cap mount pct seen=" " rows=0
+    while IFS=$'\t' read -r fs total used free cap mount; do
+        skip_mount "$fs" "$mount" && continue
+        # btrfs, ZFS and some network filesystems do not report inodes.
+        [[ $total =~ ^[0-9]+$ ]] && ((total > 0)) || continue
+        [[ $seen == *" $mount "* ]] && continue
+        seen+="$mount "
+        pct=${cap%\%}
+        [[ $pct =~ ^[0-9]+$ ]] || pct=$(((used * 100 + total - 1) / total))
+        add_row "$s" "$(level "$pct" "$INODE_WARN" "$INODE_CRIT")" "$mount" \
+            "${pct}% used ($(human_count "$used") of $(human_count "$total") inodes)"
+        rows=$((rows + 1))
+    done < <(df_rows -i)
+    ((rows > 0)) || add_row "$s" INFO "Inodes" "no filesystem reports inode counts"
 }
 
 # ---------------------------------------------------------------- output

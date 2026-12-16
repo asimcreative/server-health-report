@@ -26,6 +26,8 @@ setup() {
     export TZ=UTC
     export HEALTH_CONFIG="$T/none.conf"
     : >"$HEALTH_CONFIG"
+    export STUB_DF_K="$FIX/df-k.txt"
+    export STUB_DF_I="$FIX/df-i.txt"
     export STUB_LOG="$T/stub.log"
     : >"$STUB_LOG"
 }
@@ -139,4 +141,45 @@ write_config() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
     grep -q '^Server health report: web1.example.com$' "$T/report.txt"
+}
+
+@test "disks: pseudo filesystems skipped, duplicates removed, thresholds applied" {
+    run bash "$SCRIPT" --checks disks
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[ OK ] /                    45% used (20G of 48G, 25G free) on /dev/sda1"* ]]
+    [[ "$output" == *"[CRIT] /var/lib/mysql       95% used (88G of 98G, 4.8G free) on /dev/sdb1"* ]]
+    [[ "$output" == *"[WARN] /srv/backup files    87% used"* ]]
+    [[ "$output" != *"/dev/shm"* ]]
+    [[ "$output" != *"/snap/"* ]]
+    [[ "$output" != *"overlay"* ]]
+    [ "$(grep -c ' on /dev/sda1$' <<<"$output")" -eq 1 ]
+}
+
+@test "disks: per-mount thresholds override the defaults" {
+    write_config 'DISK_THRESHOLDS="/var/lib/mysql=96:99 /=40:50"'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks disks
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ OK ] /var/lib/mysql"* ]]
+    [[ "$output" == *"[WARN] /                    45% used"* ]]
+    write_config 'DISK_THRESHOLDS="/var/lib/mysql=96:99"' 'DISK_WARN=95' 'DISK_CRIT=99'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks disks
+    [ "$status" -eq 0 ]
+    write_config 'DISK_THRESHOLDS="mysql=1:2"'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks disks
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"must look like /mount=WARN:CRIT"* ]]
+}
+
+@test "inodes: filesystems without inode counts are skipped" {
+    run bash "$SCRIPT" --checks inodes
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[ OK ] /                    10% used (312.3K of 3.2M inodes)"* ]]
+    [[ "$output" == *"[CRIT] /var/lib/mysql       92% used (6.0M of 6.6M inodes)"* ]]
+    [[ "$output" != *"/srv/backup files"* ]]
+}
+
+@test "a failing df is reported instead of crashing" {
+    STUB_DF_FAIL=1 run bash "$SCRIPT" --checks disks
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[WARN] Disks                df returned no usable filesystems"* ]]
 }

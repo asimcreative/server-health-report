@@ -1,0 +1,5 @@
+Filesystem      Inodes   IUsed   IFree IUse% Mounted on
+udev           1001141     512 1000629    1% /dev
+/dev/sda1      3227648  312345 2915303   10% /
+/dev/sdb1      6553600 6029312  524288   92% /var/lib/mysql
+/dev/sdc1            -       -       -     - /srv/backup files
