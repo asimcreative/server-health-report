@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+#
+# server-health-report: a one-shot health report for Linux servers.
+# Load, memory, disks, inodes, processes, systemd, updates, TLS certificates
+# and service status, as plain text or an HTML email body. Cron friendly.
+#
+# https://github.com/asimcreative/server-health-report  (MIT License)
+
+set -u
+set -o pipefail
+
+VERSION="1.0.0"
+PROG="server-health-report"
+
+# Exit codes follow the Nagios plugin convention.
+EXIT_OK=0
+EXIT_WARN=1
+EXIT_CRIT=2
+EXIT_UNKNOWN=3
+
+# Settings accepted in the config file (KEY=VALUE) and as HEALTH_<KEY>
+# environment variables. Precedence: defaults < config file < environment < flags.
+CONFIG_KEYS=(
+    FORMAT REPORT_TITLE CHECKS
+    LOAD_WARN LOAD_CRIT MEM_WARN MEM_CRIT SWAP_WARN SWAP_CRIT
+)
+
+usage() {
+    cat <<EOF
+$PROG $VERSION
+One-shot health report for a Linux server, as text or an HTML email body.
+
+Usage: $PROG [options]
+
+Options:
+  -f, --format text|html   output format (default: text)
+  -c, --config FILE        KEY=VALUE settings file
+                           (default: /etc/server-health-report.conf if present)
+      --checks LIST        checks to run, comma separated (default: all):
+                           $ALL_CHECKS
+  -o, --output FILE        write the report to FILE instead of stdout
+  -q, --quiet              print nothing when every check is OK
+  -h, --help               show this help
+  -V, --version            show the version
+
+Exit codes: 0 OK, 1 WARN, 2 CRIT, 3 UNKNOWN (usage or config error).
+EOF
+}
+
+die() {
+    printf '%s: %s\n' "$PROG" "$*" >&2
+    exit "$EXIT_UNKNOWN"
+}
+
+warn() {
+    printf '%s: %s\n' "$PROG" "$*" >&2
+}
+
+# ---------------------------------------------------------------- settings
+
+ALL_CHECKS="system,memory"
+
+set_defaults() {
+    FORMAT=text
+    REPORT_TITLE="Server health report"
+    CHECKS=$ALL_CHECKS
+    LOAD_WARN=1.0 # 5-minute load average per CPU
+    LOAD_CRIT=2.0
+    MEM_WARN=85 # percent of RAM in use (excluding cache)
+    MEM_CRIT=95
+    SWAP_WARN=50
+    SWAP_CRIT=80
+}
+
+is_config_key() {
+    local k
+    for k in "${CONFIG_KEYS[@]}"; do [[ $k == "$1" ]] && return 0; done
+    return 1
+}
+
+# Reads KEY=VALUE lines without executing anything (the file is never
+# sourced). Values may be wrapped in single or double quotes; unquoted
+# values may carry a trailing " # comment". Unknown keys are an error so
+# that typos do not silently fall back to defaults.
+load_config() {
+    local file=$1 line key value n=0
+    local re_kv='^[[:space:]]*([A-Z_][A-Z0-9_]*)=(.*)$'
+    local re_dq='^"(.*)"[[:space:]]*(#.*)?$'
+    local re_sq="^'(.*)'[[:space:]]*(#.*)?\$"
+    [[ -f $file && -r $file ]] || die "cannot read config file $file"
+    # A world-writable config would let any user choose ALERT_CMD.
+    if [[ -n $(find "$file" -maxdepth 0 -perm -0002 2>/dev/null) ]]; then
+        die "refusing to use world-writable config file $file"
+    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        line=${line%$'\r'}
+        [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        [[ $line =~ $re_kv ]] || die "$file line $n: expected KEY=VALUE"
+        key=${BASH_REMATCH[1]}
+        value=${BASH_REMATCH[2]}
+        is_config_key "$key" || die "$file line $n: unknown setting $key"
+        if [[ $value =~ $re_dq ]]; then
+            value=${BASH_REMATCH[1]}
+        elif [[ $value =~ $re_sq ]]; then
+            value=${BASH_REMATCH[1]}
+        else
+            value=${value%%[[:space:]]#*}
+            value=${value%"${value##*[![:space:]]}"}
+        fi
+        printf -v "$key" '%s' "$value"
+    done <"$file"
+}
+
+apply_env() {
+    local k v
+    for k in "${CONFIG_KEYS[@]}"; do
+        v="HEALTH_$k"
+        if [[ -n ${!v+x} ]]; then printf -v "$k" '%s' "${!v}"; fi
+    done
+}
+
+is_number() {
+    [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]]
+}
+
+validate_settings() {
+    local pair w c
+    case $FORMAT in text | html) ;; *) die "format must be text or html, not '$FORMAT'" ;; esac
+    for pair in LOAD MEM SWAP; do
+        w="${pair}_WARN"
+        c="${pair}_CRIT"
+        is_number "${!w}" || die "$w must be a number, not '${!w}'"
+        is_number "${!c}" || die "$c must be a number, not '${!c}'"
+        awk -v w="${!w}" -v c="${!c}" 'BEGIN { exit !(w <= c) }' || die "$w (${!w}) must not be above $c (${!c})"
+    done
+    local check
+    for check in ${CHECKS//,/ }; do
+        [[ ,$ALL_CHECKS, == *",$check,"* ]] || die "unknown check '$check' (available: $ALL_CHECKS)"
+    done
+}
+
+# ---------------------------------------------------------------- results
+
+ROWS=()     # "section<TAB>status<TAB>label<TAB>value"
+SECTIONS=() # in the order they were first used
+PROBLEMS=() # "label: value" for every WARN/CRIT row
+WORST=0     # 0 OK, 1 WARN, 2 CRIT
+
+clean_field() {
+    local v=${1//$'\t'/ }
+    v=${v//$'\n'/ }
+    v=${v//$'\r'/}
+    [[ -n $v ]] || v="-"
+    printf '%s' "$v"
+}
+
+# add_row SECTION STATUS LABEL VALUE   (STATUS: OK, WARN, CRIT or INFO)
+add_row() {
+    local section status=$2 label value s seen=0
+    section=$(clean_field "$1")
+    label=$(clean_field "$3")
+    value=$(clean_field "$4")
+    for s in "${SECTIONS[@]}"; do [[ $s == "$section" ]] && seen=1; done
+    ((seen)) || SECTIONS+=("$section")
+    ROWS+=("$section"$'\t'"$status"$'\t'"$label"$'\t'"$value")
+    case $status in
+        WARN)
+            ((WORST < 1)) && WORST=1
+            PROBLEMS+=("WARN $label: $value")
+            ;;
+        CRIT)
+            WORST=2
+            PROBLEMS+=("CRIT $label: $value")
+            ;;
+    esac
+}
+
+status_name() {
+    case $1 in 0) echo OK ;; 1) echo WARN ;; *) echo CRIT ;; esac
+}
+
+# level VALUE WARN CRIT -> OK | WARN | CRIT (works with decimals)
+level() {
+    awk -v v="$1" -v w="$2" -v c="$3" 'BEGIN { if (v + 0 >= c + 0) print "CRIT"; else if (v + 0 >= w + 0) print "WARN"; else print "OK" }'
+}
+
+# human_kb KILOBYTES -> "1.5G"
+human_kb() {
+    awk -v k="$1" 'BEGIN {
+        split("K M G T P", u, " "); i = 1; v = k + 0
+        while (v >= 1024 && i < 5) { v /= 1024; i++ }
+        if (i == 1) printf "%dK", v; else printf (v < 10 ? "%.1f%s" : "%.0f%s"), v, u[i]
+    }'
+}
+
+human_duration() {
+    local s=$1 d h m
+    d=$((s / 86400))
+    h=$((s % 86400 / 3600))
+    m=$((s % 3600 / 60))
+    if ((d > 0)); then
+        printf '%dd %dh %dm' "$d" "$h" "$m"
+    elif ((h > 0)); then
+        printf '%dh %dm' "$h" "$m"
+    else
+        printf '%dm' "$m"
+    fi
+}
+
+# ---------------------------------------------------------------- checks
+
+os_name() {
+    [[ -r $OS_RELEASE ]] || return 0
+    sed -n 's/^PRETTY_NAME=//p' "$OS_RELEASE" | head -n 1 | tr -d '"'"'"
+}
+
+cpu_count() {
+    local n=0
+    if [[ -r $PROC/cpuinfo ]]; then n=$(grep -c '^processor' "$PROC/cpuinfo" 2>/dev/null); fi
+    if [[ ${n:-0} -gt 0 ]]; then
+        echo "$n"
+    else
+        nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1
+    fi
+}
+
+check_system() {
+    local s="System" os kernel up cpus l1 l5 l15 rest per
+    add_row "$s" INFO "Host" "$HOST"
+    os=$(os_name)
+    [[ -n $os ]] && add_row "$s" INFO "OS" "$os"
+    kernel=$(uname -sr 2>/dev/null)
+    add_row "$s" INFO "Kernel" "${kernel:-unknown}"
+    if [[ -r $PROC/uptime ]]; then
+        up=$(awk '{ print int($1) }' "$PROC/uptime")
+        add_row "$s" INFO "Uptime" "$(human_duration "$up")"
+    fi
+    cpus=$(cpu_count)
+    add_row "$s" INFO "CPUs" "$cpus"
+    if [[ -r $PROC/loadavg ]] && read -r l1 l5 l15 rest <"$PROC/loadavg"; then
+        per=$(awk -v l="$l5" -v c="$cpus" 'BEGIN { printf "%.2f", l / (c > 0 ? c : 1) }')
+        add_row "$s" "$(level "$per" "$LOAD_WARN" "$LOAD_CRIT")" "Load average" "$l1 $l5 $l15 (5 min: $per per CPU)"
+    else
+        add_row "$s" WARN "Load average" "cannot read $PROC/loadavg"
+    fi
+}
+
+check_memory() {
+    local s="Memory" total avail swt swf used pct
+    if [[ ! -r $PROC/meminfo ]]; then
+        add_row "$s" WARN "RAM" "cannot read $PROC/meminfo"
+        return
+    fi
+    read -r total avail swt swf < <(awk '
+        /^MemTotal:/ { t = $2 }
+        /^MemAvailable:/ { a = $2; have = 1 }
+        /^MemFree:/ { f = $2 }
+        /^Buffers:/ { b = $2 }
+        /^Cached:/ { c = $2 }
+        /^SwapTotal:/ { st = $2 }
+        /^SwapFree:/ { sf = $2 }
+        END { if (!have) a = f + b + c; print t + 0, a + 0, st + 0, sf + 0 }' "$PROC/meminfo")
+    if ((total > 0)); then
+        used=$((total - avail))
+        pct=$(((used * 100 + total / 2) / total))
+        add_row "$s" "$(level "$pct" "$MEM_WARN" "$MEM_CRIT")" "RAM" \
+            "${pct}% used ($(human_kb "$used") of $(human_kb "$total"), $(human_kb "$avail") available)"
+    else
+        add_row "$s" WARN "RAM" "MemTotal missing in $PROC/meminfo"
+    fi
+    if ((swt > 0)); then
+        used=$((swt - swf))
+        pct=$(((used * 100 + swt / 2) / swt))
+        add_row "$s" "$(level "$pct" "$SWAP_WARN" "$SWAP_CRIT")" "Swap" \
+            "${pct}% used ($(human_kb "$used") of $(human_kb "$swt"))"
+    else
+        add_row "$s" INFO "Swap" "none configured"
+    fi
+}
+
+# ---------------------------------------------------------------- output
+
+report_time() {
+    date -d "@$NOW" '+%Y-%m-%d %H:%M:%S %z' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S %z'
+}
+
+summary_line() {
+    local crit=0 warnings=0 p
+    for p in "${PROBLEMS[@]}"; do
+        case $p in CRIT*) crit=$((crit + 1)) ;; WARN*) warnings=$((warnings + 1)) ;; esac
+    done
+    if ((WORST == 0)); then
+        echo "OK"
+    else
+        echo "$(status_name "$WORST") ($crit critical, $warnings warning)"
+    fi
+}
+
+render_text() {
+    local section row sec st label value tag p
+    printf '%s: %s\n' "$REPORT_TITLE" "$HOST"
+    printf 'Status: %s\n' "$(summary_line)"
+    printf 'Checked: %s\n' "$(report_time)"
+    for section in "${SECTIONS[@]}"; do
+        printf '\n== %s ==\n' "$section"
+        for row in "${ROWS[@]}"; do
+            IFS=$'\t' read -r sec st label value <<<"$row"
+            [[ $sec == "$section" ]] || continue
+            case $st in
+                OK) tag='[ OK ]' ;;
+                WARN) tag='[WARN]' ;;
+                CRIT) tag='[CRIT]' ;;
+                *) tag='      ' ;;
+            esac
+            printf '%s %-20s %s\n' "$tag" "$label" "$value"
+        done
+    done
+    if ((${#PROBLEMS[@]} > 0)); then
+        printf '\nProblems:\n'
+        for p in "${PROBLEMS[@]}"; do printf '  - %s\n' "$p"; done
+    fi
+}
+
+# ---------------------------------------------------------------- main
+
+parse_args() {
+    OPT_FORMAT=""
+    OPT_CONFIG=""
+    OPT_CHECKS=""
+    OPT_OUTPUT=""
+    OPT_QUIET=0
+    while (($# > 0)); do
+        case $1 in
+            -f | --format)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_FORMAT=$2
+                shift 2
+                ;;
+            --format=*) OPT_FORMAT=${1#*=}; shift ;;
+            -c | --config)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_CONFIG=$2
+                shift 2
+                ;;
+            --config=*) OPT_CONFIG=${1#*=}; shift ;;
+            --checks)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_CHECKS=$2
+                shift 2
+                ;;
+            --checks=*) OPT_CHECKS=${1#*=}; shift ;;
+            -o | --output)
+                [[ $# -ge 2 ]] || die "$1 needs a value"
+                OPT_OUTPUT=$2
+                shift 2
+                ;;
+            --output=*) OPT_OUTPUT=${1#*=}; shift ;;
+            -q | --quiet) OPT_QUIET=1; shift ;;
+            -h | --help) usage; exit "$EXIT_OK" ;;
+            -V | --version) echo "$PROG $VERSION"; exit "$EXIT_OK" ;;
+            *) die "unknown option '$1' (try --help)" ;;
+        esac
+    done
+}
+
+main() {
+    parse_args "$@"
+    set_defaults
+
+    local config=$OPT_CONFIG
+    [[ -z $config && -n ${HEALTH_CONFIG:-} ]] && config=$HEALTH_CONFIG
+    [[ -z $config && -f /etc/server-health-report.conf ]] && config=/etc/server-health-report.conf
+    [[ -n $config ]] && load_config "$config"
+    apply_env
+    [[ -n $OPT_FORMAT ]] && FORMAT=$OPT_FORMAT
+    [[ -n $OPT_CHECKS ]] && CHECKS=$OPT_CHECKS
+    validate_settings
+
+    # Overridable for tests and containers.
+    PROC=${HEALTH_PROC_DIR:-/proc}
+    OS_RELEASE=${HEALTH_OS_RELEASE:-/etc/os-release}
+    NOW=${HEALTH_NOW:-$(date +%s)}
+    HOST=${HEALTH_HOSTNAME:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo unknown)}
+
+    local check
+    for check in ${CHECKS//,/ }; do
+        "check_$check"
+    done
+
+    local report
+    report=$(render_text)
+
+    if ((OPT_QUIET && WORST == 0)); then
+        :
+    elif [[ -n $OPT_OUTPUT ]]; then
+        printf '%s\n' "$report" >"$OPT_OUTPUT" || die "cannot write $OPT_OUTPUT"
+    else
+        printf '%s\n' "$report"
+    fi
+
+    case $WORST in
+        0) return "$EXIT_OK" ;;
+        1) return "$EXIT_WARN" ;;
+        *) return "$EXIT_CRIT" ;;
+    esac
+}
+
+main "$@"

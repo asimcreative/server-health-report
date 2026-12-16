@@ -1,0 +1,142 @@
+#!/usr/bin/env bats
+#
+# Tests for server-health-report.sh. No real server is inspected: /proc is
+# replaced by files in test/fixtures and system commands by the stubs in
+# test/stubs (put first on PATH).
+#
+# Run: npx bats test/        (or: bats test/)
+
+setup() {
+    REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+    SCRIPT="$REPO/server-health-report.sh"
+    FIX="$REPO/test/fixtures"
+    T="$BATS_TEST_TMPDIR"
+
+    # Copy stubs and mark them executable: a Windows checkout may not keep the bit.
+    STUBS="$T/stubs"
+    mkdir -p "$STUBS"
+    cp "$REPO/test/stubs/"* "$STUBS/"
+    chmod +x "$STUBS"/*
+    export PATH="$STUBS:$PATH"
+
+    export HEALTH_PROC_DIR="$FIX/proc"
+    export HEALTH_OS_RELEASE="$FIX/os-release"
+    export HEALTH_HOSTNAME="web1.example.com"
+    export HEALTH_NOW=1797415200 # 2026-12-16 10:00:00 UTC
+    export TZ=UTC
+    export HEALTH_CONFIG="$T/none.conf"
+    : >"$HEALTH_CONFIG"
+    export STUB_LOG="$T/stub.log"
+    : >"$STUB_LOG"
+}
+
+write_config() {
+    printf '%s\n' "$@" >"$T/test.conf"
+    chmod 600 "$T/test.conf"
+}
+
+@test "script has valid bash syntax" {
+    run bash -n "$SCRIPT"
+    [ "$status" -eq 0 ]
+}
+
+@test "--help and --version" {
+    run bash "$SCRIPT" --help
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Usage: server-health-report"* ]]
+    run bash "$SCRIPT" --version
+    [ "$status" -eq 0 ]
+    [ "$output" = "server-health-report 1.0.0" ]
+}
+
+@test "system and memory on a healthy host" {
+    run bash "$SCRIPT" --checks system,memory
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}" == "Server health report: web1.example.com" ]]
+    [[ "${lines[1]}" == "Status: OK" ]]
+    [[ "${lines[2]}" == "Checked: 2026-12-16 10:00:00 +0000" ]]
+    [[ "$output" == *"       OS                   Ubuntu 24.04.1 LTS"* ]]
+    [[ "$output" == *"       Kernel               Linux 6.8.0-49-generic"* ]]
+    [[ "$output" == *"       Uptime               14d 6h 56m"* ]]
+    [[ "$output" == *"       CPUs                 4"* ]]
+    [[ "$output" == *"[ OK ] Load average         0.52 0.61 0.70 (5 min: 0.15 per CPU)"* ]]
+    [[ "$output" == *"[ OK ] RAM                  50% used (3.8G of 7.7G, 3.8G available)"* ]]
+    [[ "$output" == *"[ OK ] Swap                 0% used (0K of 2.0G)"* ]]
+    [[ "$output" != *"Problems:"* ]]
+}
+
+@test "busy host: load, RAM (no MemAvailable) and swap are critical" {
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    run bash "$SCRIPT" --checks system,memory
+    [ "$status" -eq 2 ]
+    [[ "${lines[1]}" == "Status: CRIT (3 critical, 0 warning)" ]]
+    [[ "$output" == *"[CRIT] Load average         9.10 8.40 7.95 (5 min: 2.10 per CPU)"* ]]
+    [[ "$output" == *"[CRIT] RAM                  95% used"* ]]
+    [[ "$output" == *"[CRIT] Swap                 90% used"* ]]
+    [[ "$output" == *"Problems:"* ]]
+    [[ "$output" == *"  - CRIT RAM: 95% used"* ]]
+}
+
+@test "thresholds from the config file, environment and flags" {
+    write_config '# comment' 'MEM_WARN=40   # inline comment' 'MEM_CRIT="60"' "REPORT_TITLE='Nightly check'"
+    run bash "$SCRIPT" -c "$T/test.conf" --checks memory
+    [ "$status" -eq 1 ]
+    [[ "${lines[0]}" == "Nightly check: web1.example.com" ]]
+    [[ "$output" == *"[WARN] RAM"* ]]
+
+    HEALTH_MEM_WARN=90 HEALTH_MEM_CRIT=99 run bash "$SCRIPT" -c "$T/test.conf" --checks memory
+    [ "$status" -eq 0 ]
+}
+
+@test "config errors exit 3 with the line number" {
+    write_config 'MEM_WARN=80' 'MEM_WRAN=90'
+    run bash "$SCRIPT" -c "$T/test.conf"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"line 2: unknown setting MEM_WRAN"* ]]
+
+    write_config 'this is not a setting'
+    run bash "$SCRIPT" -c "$T/test.conf"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"line 1: expected KEY=VALUE"* ]]
+
+    write_config 'MEM_WARN=90' 'MEM_CRIT=80'
+    run bash "$SCRIPT" -c "$T/test.conf"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"MEM_WARN (90) must not be above MEM_CRIT (80)"* ]]
+}
+
+@test "the config file is read, never executed" {
+    write_config 'REPORT_TITLE=$(touch '"$T"'/pwned)' 'MEM_WARN=80'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks system
+    [ "$status" -eq 0 ]
+    [ ! -e "$T/pwned" ]
+    [[ "${lines[0]}" == *'$(touch'* ]]
+}
+
+@test "usage errors exit 3" {
+    run bash "$SCRIPT" --bogus
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"unknown option '--bogus'"* ]]
+    run bash "$SCRIPT" --format pdf
+    [ "$status" -eq 3 ]
+    run bash "$SCRIPT" --checks system,nonsense
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"unknown check 'nonsense'"* ]]
+}
+
+@test "--quiet prints nothing when OK and the full report otherwise" {
+    run bash "$SCRIPT" --quiet --checks memory
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    run bash "$SCRIPT" --quiet --checks memory
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"[CRIT] RAM"* ]]
+}
+
+@test "--output writes the report to a file" {
+    run bash "$SCRIPT" --checks system -o "$T/report.txt"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    grep -q '^Server health report: web1.example.com$' "$T/report.txt"
+}

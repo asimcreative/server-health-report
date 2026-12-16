@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub for uname: a fixed Linux kernel string.
+case "$*" in
+    -sr) echo "Linux 6.8.0-49-generic" ;;
+    -s) echo "Linux" ;;
+    -r) echo "6.8.0-49-generic" ;;
+    *) echo "Linux" ;;
+esac
