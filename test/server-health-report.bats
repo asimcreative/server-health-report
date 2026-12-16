@@ -398,3 +398,18 @@ SH
     [[ "$output" == *"dry run: printing instead of writing $T/report.txt"* ]]
     [[ "$output" == *"dry run: status CRIT, would run alert command"* ]]
 }
+
+@test "the example config file is valid and matches the defaults" {
+    cp "$REPO/server-health-report.conf.example" "$T/example.conf"
+    chmod 600 "$T/example.conf"
+    run bash "$SCRIPT" -c "$T/example.conf" --checks system,memory,disks
+    [ "$status" -eq 2 ]
+    default_output=$(bash "$SCRIPT" --checks system,memory,disks || true)
+    [ "$output" = "$default_output" ]
+    # every setting in the script is documented in the example
+    keys=$(sed -n '/^CONFIG_KEYS=(/,/^)/p' "$SCRIPT" | sed '1d;$d' | tr -s ' \n' '\n' | sed '/^$/d')
+    [ "$(wc -w <<<"$keys")" -eq 26 ]
+    for key in $keys; do
+        grep -Eq "^#? ?$key=" "$T/example.conf" || { echo "missing $key"; return 1; }
+    done
+}

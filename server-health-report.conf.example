@@ -1,0 +1,66 @@
+# server-health-report settings.
+#
+# Copy to /etc/server-health-report.conf (read automatically) or pass the
+# path with --config. The file is parsed as KEY=VALUE lines and is never
+# executed. Keep it owned by root and not world-writable (chmod 600): the
+# script refuses a world-writable file because ALERT_CMD runs from it.
+#
+# Every key can also be set from the environment as HEALTH_<KEY>, e.g.
+# HEALTH_DISK_WARN=70. Precedence: defaults < this file < environment < flags.
+
+# text or html
+FORMAT=text
+REPORT_TITLE="Server health report"
+
+# Checks to run, comma separated. "updates" is off unless listed here or
+# CHECK_UPDATES=1 / --check-updates is given.
+CHECKS=system,memory,disks,inodes,processes,systemd,services,ssl
+
+# 5-minute load average divided by the number of CPUs
+LOAD_WARN=1.0
+LOAD_CRIT=2.0
+
+# Percent of RAM in use, not counting page cache (MemAvailable)
+MEM_WARN=85
+MEM_CRIT=95
+SWAP_WARN=50
+SWAP_CRIT=80
+
+# Percent used per mount, and per-mount overrides (space separated,
+# mount points without spaces)
+DISK_WARN=80
+DISK_CRIT=90
+DISK_THRESHOLDS=""
+# DISK_THRESHOLDS="/var/lib/mysql=75:90 /backup=92:97"
+INODE_WARN=80
+INODE_CRIT=90
+
+# Extended regular expressions matched against the filesystem type and the
+# mount point. Matching mounts are left out of the disk and inode checks.
+DISK_EXCLUDE_FS='^(tmpfs|devtmpfs|udev|overlay|shm|none|squashfs|efivarfs|cgroup2?)$'
+DISK_EXCLUDE_MOUNTS='^/(dev|proc|sys|run|snap)(/|$)|^/var/lib/docker/'
+
+# Processes listed by CPU and by memory (0 hides the lists)
+TOP_N=5
+
+# "auto" finds MySQL/MariaDB, Nginx and PHP-FPM units. Or list what to check:
+# SERVICES="nginx mariadb php8.3-fpm redis-server"
+SERVICES=auto
+
+# TLS certificates, host or host:port, space or comma separated
+SSL_DOMAINS=""
+# SSL_DOMAINS="example.com www.example.com mail.example.com:993"
+SSL_WARN_DAYS=21
+SSL_CRIT_DAYS=7
+SSL_TIMEOUT=10
+
+# apt security updates (Debian/Ubuntu)
+CHECK_UPDATES=0
+UPDATES_WARN=1
+
+# Command run through "sh -c" when the status reaches ALERT_ON (warn or crit).
+# It reads the report on stdin and gets HEALTH_STATUS, HEALTH_HOST,
+# HEALTH_SUMMARY, HEALTH_PROBLEMS, HEALTH_REPORT_FILE and HEALTH_REPORT_FORMAT.
+ALERT_ON=warn
+# ALERT_CMD='mail -s "[$HEALTH_STATUS] $HEALTH_HOST health" ops@example.com'
+# ALERT_CMD='/usr/local/bin/notify-chat "$HEALTH_HOST: $HEALTH_SUMMARY"'
