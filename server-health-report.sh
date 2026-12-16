@@ -28,7 +28,7 @@ CONFIG_KEYS=(
     DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
     INODE_WARN INODE_CRIT TOP_N SERVICES
     SSL_DOMAINS SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT
-    CHECK_UPDATES UPDATES_WARN
+    CHECK_UPDATES UPDATES_WARN ALERT_CMD ALERT_ON
 )
 
 usage() {
@@ -49,6 +49,8 @@ Options:
       --check-updates      also count pending apt (security) updates
   -o, --output FILE        write the report to FILE instead of stdout
   -q, --quiet              print nothing when every check is OK
+  -n, --dry-run            run the checks and print the report, but do not
+                           write --output or run ALERT_CMD
   -h, --help               show this help
   -V, --version            show the version
 
@@ -97,6 +99,8 @@ set_defaults() {
     SSL_TIMEOUT=10 # seconds per certificate
     CHECK_UPDATES=0 # 1 adds the apt "updates" check to the default checks
     UPDATES_WARN=1  # pending security updates that make it a warning (0: never)
+    ALERT_CMD=""    # shell command run when the status reaches ALERT_ON
+    ALERT_ON=warn   # warn or crit
 }
 
 is_config_key() {
@@ -164,6 +168,7 @@ validate_settings() {
     [[ $TOP_N =~ ^[0-9]+$ ]] || die "TOP_N must be a whole number, not '$TOP_N'"
     [[ $UPDATES_WARN =~ ^[0-9]+$ ]] || die "UPDATES_WARN must be a whole number, not '$UPDATES_WARN'"
     [[ $CHECK_UPDATES == [01] ]] || die "CHECK_UPDATES must be 0 or 1, not '$CHECK_UPDATES'"
+    case $ALERT_ON in warn | crit) ;; *) die "ALERT_ON must be warn or crit, not '$ALERT_ON'" ;; esac
     local key
     for key in SSL_WARN_DAYS SSL_CRIT_DAYS SSL_TIMEOUT; do
         [[ ${!key} =~ ^[0-9]+$ ]] || die "$key must be a whole number, not '${!key}'"
@@ -682,6 +687,36 @@ render_html() {
         }'
 }
 
+# ---------------------------------------------------------------- alerting
+
+# Runs ALERT_CMD when the overall status reaches ALERT_ON. The command gets
+# the report on stdin and these variables:
+#   HEALTH_STATUS (WARN or CRIT), HEALTH_HOST, HEALTH_SUMMARY,
+#   HEALTH_PROBLEMS (one per line), HEALTH_REPORT_FILE, HEALTH_REPORT_FORMAT
+# Its output goes to stderr so stdout carries only the report.
+run_alert() {
+    local report=$1 min=1 file rc problems
+    [[ -n $ALERT_CMD ]] || return 0
+    [[ $ALERT_ON == crit ]] && min=2
+    ((WORST >= min)) || return 0
+    if ((OPT_DRY_RUN)); then
+        warn "dry run: status $(status_name "$WORST"), would run alert command: $ALERT_CMD"
+        return 0
+    fi
+    if ! file=$(mktemp "${TMPDIR:-/tmp}/server-health-report.XXXXXX"); then
+        warn "cannot create a temporary file, alert not sent"
+        return 0
+    fi
+    printf '%s\n' "$report" >"$file"
+    problems=$(printf '%s\n' "${PROBLEMS[@]}")
+    HEALTH_STATUS=$(status_name "$WORST") HEALTH_HOST=$HOST HEALTH_SUMMARY=$(summary_line) \
+        HEALTH_PROBLEMS=$problems HEALTH_REPORT_FILE=$file HEALTH_REPORT_FORMAT=$FORMAT \
+        sh -c "$ALERT_CMD" <"$file" >&2
+    rc=$?
+    rm -f "$file"
+    ((rc == 0)) || warn "alert command failed with exit code $rc"
+}
+
 # ---------------------------------------------------------------- main
 
 parse_args() {
@@ -693,6 +728,7 @@ parse_args() {
     OPT_SSL=""
     OPT_SERVICES=""
     OPT_UPDATES=0
+    OPT_DRY_RUN=0
     while (($# > 0)); do
         case $1 in
             -f | --format)
@@ -733,6 +769,7 @@ parse_args() {
             --services=*) OPT_SERVICES=${1#*=}; shift ;;
             --check-updates) OPT_UPDATES=1; shift ;;
             -q | --quiet) OPT_QUIET=1; shift ;;
+            -n | --dry-run) OPT_DRY_RUN=1; shift ;;
             -h | --help) usage; exit "$EXIT_OK" ;;
             -V | --version) echo "$PROG $VERSION"; exit "$EXIT_OK" ;;
             *) die "unknown option '$1' (try --help)" ;;
@@ -778,11 +815,14 @@ main() {
 
     if ((OPT_QUIET && WORST == 0)); then
         :
-    elif [[ -n $OPT_OUTPUT ]]; then
+    elif [[ -n $OPT_OUTPUT ]] && ((!OPT_DRY_RUN)); then
         printf '%s\n' "$report" >"$OPT_OUTPUT" || die "cannot write $OPT_OUTPUT"
     else
+        ((OPT_DRY_RUN)) && [[ -n $OPT_OUTPUT ]] && warn "dry run: printing instead of writing $OPT_OUTPUT"
         printf '%s\n' "$report"
     fi
+
+    run_alert "$report"
 
     case $WORST in
         0) return "$EXIT_OK" ;;

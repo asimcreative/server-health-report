@@ -338,3 +338,63 @@ write_config() {
     [[ "$output" == *"Status: OK</div>"* ]]
     [[ "$output" != *"Problems"* ]]
 }
+
+@test "alert: runs ALERT_CMD with the report and status variables" {
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    cat >"$T/alert.sh" <<'SH'
+cat >"$OUT/alert-body.txt"
+printf '%s|%s|%s|%s\n' "$HEALTH_STATUS" "$HEALTH_HOST" "$HEALTH_SUMMARY" "$HEALTH_REPORT_FORMAT" >"$OUT/alert-env.txt"
+printf '%s\n' "$HEALTH_PROBLEMS" >"$OUT/alert-problems.txt"
+test -f "$HEALTH_REPORT_FILE" && echo "$HEALTH_REPORT_FILE" >"$OUT/alert-file.txt"
+SH
+    export OUT="$T"
+    write_config "ALERT_CMD=\"sh $T/alert.sh\""
+    run bash "$SCRIPT" -c "$T/test.conf" --checks system,memory
+    [ "$status" -eq 2 ]
+    [ "$(cat "$T/alert-env.txt")" = "CRIT|web1.example.com|CRIT (3 critical, 0 warning)|text" ]
+    grep -q '^Server health report: web1.example.com$' "$T/alert-body.txt"
+    grep -q "^CRIT RAM: " "$T/alert-problems.txt"
+    [ "$(wc -l <"$T/alert-problems.txt")" -eq 3 ]
+    # the temporary report file is removed afterwards
+    [ ! -e "$(cat "$T/alert-file.txt")" ]
+}
+
+@test "alert: ALERT_ON decides the level, a healthy host never alerts" {
+    export HEALTH_ALERT_CMD="echo fired >> \"$T/fired.txt\""
+    run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 0 ]
+    [ ! -e "$T/fired.txt" ]
+
+    HEALTH_MEM_WARN=40 run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 1 ]
+    [ "$(cat "$T/fired.txt")" = "fired" ]
+
+    rm -f "$T/fired.txt"
+    HEALTH_MEM_WARN=40 HEALTH_ALERT_ON=crit run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 1 ]
+    [ ! -e "$T/fired.txt" ]
+
+    HEALTH_ALERT_ON=sometimes run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"ALERT_ON must be warn or crit"* ]]
+}
+
+@test "alert: a failing command is reported but keeps the check's exit code" {
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    HEALTH_ALERT_CMD='echo "mail server down" >&2; exit 4' run bash "$SCRIPT" --checks memory
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"mail server down"* ]]
+    [[ "$output" == *"alert command failed with exit code 4"* ]]
+}
+
+@test "--dry-run prints the report but skips --output and the alert" {
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+    export HEALTH_ALERT_CMD="echo fired > \"$T/fired.txt\""
+    run bash "$SCRIPT" --dry-run --checks memory -o "$T/report.txt"
+    [ "$status" -eq 2 ]
+    [ ! -e "$T/fired.txt" ]
+    [ ! -e "$T/report.txt" ]
+    [[ "$output" == *"Status: CRIT"* ]]
+    [[ "$output" == *"dry run: printing instead of writing $T/report.txt"* ]]
+    [[ "$output" == *"dry run: status CRIT, would run alert command"* ]]
+}
