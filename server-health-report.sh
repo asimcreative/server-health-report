@@ -8,6 +8,8 @@
 
 set -u
 set -o pipefail
+# Parseable output from ps, df, sort and awk (decimal point, English words).
+export LC_ALL=C
 
 VERSION="1.0.0"
 PROG="server-health-report"
@@ -24,7 +26,7 @@ CONFIG_KEYS=(
     FORMAT REPORT_TITLE CHECKS
     LOAD_WARN LOAD_CRIT MEM_WARN MEM_CRIT SWAP_WARN SWAP_CRIT
     DISK_WARN DISK_CRIT DISK_THRESHOLDS DISK_EXCLUDE_FS DISK_EXCLUDE_MOUNTS
-    INODE_WARN INODE_CRIT
+    INODE_WARN INODE_CRIT TOP_N
 )
 
 usage() {
@@ -60,7 +62,7 @@ warn() {
 
 # ---------------------------------------------------------------- settings
 
-ALL_CHECKS="system,memory,disks,inodes"
+ALL_CHECKS="system,memory,disks,inodes,processes,systemd"
 
 set_defaults() {
     FORMAT=text
@@ -79,6 +81,7 @@ set_defaults() {
     DISK_EXCLUDE_MOUNTS='^/(dev|proc|sys|run|snap)(/|$)|^/var/lib/docker/'
     INODE_WARN=80
     INODE_CRIT=90
+    TOP_N=5 # processes listed by CPU and by memory
 }
 
 is_config_key() {
@@ -143,6 +146,7 @@ validate_settings() {
         is_number "${!c}" || die "$c must be a number, not '${!c}'"
         awk -v w="${!w}" -v c="${!c}" 'BEGIN { exit !(w <= c) }' || die "$w (${!w}) must not be above $c (${!c})"
     done
+    [[ $TOP_N =~ ^[0-9]+$ ]] || die "TOP_N must be a whole number, not '$TOP_N'"
     local item re_item='^/[^=]*=[0-9]+([.][0-9]+)?:[0-9]+([.][0-9]+)?$'
     for item in $DISK_THRESHOLDS; do
         [[ $item =~ $re_item ]] || die "DISK_THRESHOLDS entry '$item' must look like /mount=WARN:CRIT"
@@ -360,6 +364,52 @@ check_inodes() {
     ((rows > 0)) || add_row "$s" INFO "Inodes" "no filesystem reports inode counts"
 }
 
+check_processes() {
+    local list pid user cpu mem comm
+    ((TOP_N > 0)) || return 0
+    # Plain "ps -eo" works with procps and busybox; sorting is done here
+    # because busybox ps has no --sort.
+    if ! list=$(ps -eo pid=,user=,pcpu=,pmem=,comm= 2>/dev/null) || [[ -z $list ]]; then
+        add_row "Processes" WARN "ps" "could not list processes"
+        return
+    fi
+    while read -r pid user cpu mem comm; do
+        add_row "Top processes by CPU" INFO "$comm" "${cpu}% CPU, ${mem}% MEM (pid $pid, $user)"
+    done < <(sort -k3,3nr -k1,1n <<<"$list" | head -n "$TOP_N")
+    while read -r pid user cpu mem comm; do
+        add_row "Top processes by memory" INFO "$comm" "${mem}% MEM, ${cpu}% CPU (pid $pid, $user)"
+    done < <(sort -k4,4nr -k1,1n <<<"$list" | head -n "$TOP_N")
+}
+
+has_systemctl() {
+    command -v "$SYSTEMCTL" >/dev/null 2>&1
+}
+
+check_systemd() {
+    local s="Systemd" out rc unit count=0
+    if ! has_systemctl; then
+        add_row "$s" INFO "Failed units" "systemctl not found (not a systemd host)"
+        return
+    fi
+    out=$("$SYSTEMCTL" --failed --no-legend --plain 2>&1)
+    rc=$?
+    # systemd before v230 has no --plain
+    if ((rc != 0)) && [[ $out == *plain* ]]; then
+        out=$("$SYSTEMCTL" --failed --no-legend 2>&1)
+        rc=$?
+    fi
+    if ((rc != 0)); then
+        add_row "$s" INFO "Failed units" "systemd not available: ${out%%$'\n'*}"
+        return
+    fi
+    while read -r unit; do
+        [[ -n $unit ]] || continue
+        add_row "$s" WARN "$unit" "failed"
+        count=$((count + 1))
+    done < <(awk '{ u = $1; if (u == "●" || u == "*" || u == "x") u = $2; if (u != "") print u }' <<<"$out")
+    ((count > 0)) || add_row "$s" OK "Failed units" "none"
+}
+
 # ---------------------------------------------------------------- output
 
 report_time() {
@@ -462,6 +512,7 @@ main() {
     PROC=${HEALTH_PROC_DIR:-/proc}
     OS_RELEASE=${HEALTH_OS_RELEASE:-/etc/os-release}
     NOW=${HEALTH_NOW:-$(date +%s)}
+    SYSTEMCTL=${HEALTH_SYSTEMCTL:-systemctl}
     HOST=${HEALTH_HOSTNAME:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo unknown)}
 
     local check

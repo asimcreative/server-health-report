@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Test stub for systemctl.
+#   STUB_FAILED_UNITS   file printed for "systemctl --failed" (may be empty)
+#   STUB_ACTIVE_UNITS   space separated units that "is-active" reports active
+#   STUB_UNIT_FILES     space separated units listed by "list-unit-files"
+#   STUB_SYSTEMD_DOWN   if 1, behave like a container without systemd
+#   STUB_NO_PLAIN       if 1, reject --plain like systemd < 230
+printf 'systemctl %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+if [[ "${STUB_SYSTEMD_DOWN:-0}" == 1 ]]; then
+    echo "System has not been booted with systemd as init system (PID 1). Can't operate." >&2
+    echo "Failed to connect to bus: Host is down" >&2
+    exit 1
+fi
+if [[ "${STUB_NO_PLAIN:-0}" == 1 && " $* " == *" --plain "* ]]; then
+    echo "systemctl: unrecognized option '--plain'" >&2
+    exit 1
+fi
+case "$1" in
+    --failed)
+        [[ -n "${STUB_FAILED_UNITS:-}" ]] && cat "$STUB_FAILED_UNITS"
+        exit 0
+        ;;
+    is-active)
+        for u in ${STUB_ACTIVE_UNITS:-}; do
+            if [[ "$u" == "$2" || "$u.service" == "$2" || "$u" == "$2.service" ]]; then
+                echo active
+                exit 0
+            fi
+        done
+        echo inactive
+        exit 3
+        ;;
+    list-unit-files)
+        for u in ${STUB_UNIT_FILES:-}; do printf '%s enabled enabled\n' "$u"; done
+        exit 0
+        ;;
+esac
+echo "systemctl stub: unsupported arguments: $*" >&2
+exit 1

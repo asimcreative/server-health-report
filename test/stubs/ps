@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Test stub for ps: prints a fixed process table (pid user pcpu pmem comm).
+#   STUB_PS     file to print
+#   STUB_PS_FAIL  if 1, exit with an error
+printf 'ps %s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+[[ "${STUB_PS_FAIL:-0}" == 1 ]] && exit 1
+cat "${STUB_PS:?STUB_PS not set}"

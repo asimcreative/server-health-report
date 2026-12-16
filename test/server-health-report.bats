@@ -28,6 +28,7 @@ setup() {
     : >"$HEALTH_CONFIG"
     export STUB_DF_K="$FIX/df-k.txt"
     export STUB_DF_I="$FIX/df-i.txt"
+    export STUB_PS="$FIX/ps.txt"
     export STUB_LOG="$T/stub.log"
     : >"$STUB_LOG"
 }
@@ -182,4 +183,38 @@ write_config() {
     STUB_DF_FAIL=1 run bash "$SCRIPT" --checks disks
     [ "$status" -eq 1 ]
     [[ "$output" == *"[WARN] Disks                df returned no usable filesystems"* ]]
+}
+
+@test "top processes by CPU and by memory" {
+    run bash "$SCRIPT" --checks processes
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"== Top processes by CPU =="* ]]
+    cpu_first=$(grep -A1 'by CPU ==' <<<"$output" | tail -n 1)
+    [[ "$cpu_first" == *"node                 88.0% CPU, 3.1% MEM (pid 2001, deploy)"* ]]
+    mem_first=$(grep -A1 'by memory ==' <<<"$output" | tail -n 1)
+    [[ "$mem_first" == *"java                 41.0% MEM, 0.0% CPU (pid 3100, root)"* ]]
+    [ "$(grep -c '% CPU, ' <<<"$output")" -eq 5 ]
+    HEALTH_TOP_N=2 run bash "$SCRIPT" --checks processes
+    [ "$(grep -c '% CPU, ' <<<"$output")" -eq 2 ]
+}
+
+@test "systemd: failed units are warnings, a clean host is OK" {
+    STUB_FAILED_UNITS="$FIX/systemctl-failed.txt" run bash "$SCRIPT" --checks systemd
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[WARN] certbot.service      failed"* ]]
+    [[ "$output" == *"[WARN] php8.3-fpm.service   failed"* ]]
+    run bash "$SCRIPT" --checks systemd
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[ OK ] Failed units         none"* ]]
+    STUB_NO_PLAIN=1 STUB_FAILED_UNITS="$FIX/systemctl-failed.txt" run bash "$SCRIPT" --checks systemd
+    [[ "$output" == *"[WARN] certbot.service"* ]]
+}
+
+@test "systemd: missing or not running is information, not an error" {
+    STUB_SYSTEMD_DOWN=1 run bash "$SCRIPT" --checks systemd
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Failed units         systemd not available: System has not been booted"* ]]
+    HEALTH_SYSTEMCTL=/nonexistent/systemctl run bash "$SCRIPT" --checks systemd
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"systemctl not found"* ]]
 }
