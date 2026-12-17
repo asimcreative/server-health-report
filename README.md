@@ -1,11 +1,14 @@
-# server-health-report
+# Server Health Report: Linux server health check script for cron and email
 
-One bash script that answers "is this server OK?" in a single report: load, memory, swap, disks, inodes, top processes, failed systemd units, MySQL/MariaDB, Nginx and PHP-FPM status, TLS certificate expiry and pending security updates. It prints plain text for the terminal, or a self-contained HTML body for email, and exits with Nagios-style codes. That makes it easy to call from cron, a monitoring agent or a deploy script.
+Server Health Report is a free, open-source bash script for developers and sysadmins that checks a Linux server in one report: load, memory, swap, disks, inodes, top processes, failed systemd units, MySQL/MariaDB, Nginx and PHP-FPM status, TLS certificate expiry and pending security updates. It prints plain text for the terminal or a self-contained HTML body for email, and exits with Nagios-style codes, so it is easy to call from cron, a monitoring agent or a deploy script. Built by [Muhammad Asim Saleem](https://www.asimsaleem.dev).
 
-[![CI](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml/badge.svg)](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Bash 4.2+](https://img.shields.io/badge/bash-4.2%2B-4EAA25.svg)
-![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
-![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
+```sh
+sudo curl -fsSL -o /usr/local/bin/server-health-report https://raw.githubusercontent.com/asimcreative/server-health-report/main/server-health-report.sh && sudo chmod 755 /usr/local/bin/server-health-report
+```
+
+[![CI](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml/badge.svg)](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Bash 4.2+](https://img.shields.io/badge/bash-4.2%2B-4EAA25.svg) ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg) ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
+
+## Features
 
 Output formats: plain text and HTML (there is no Markdown output).
 
@@ -16,6 +19,7 @@ Output formats: plain text and HTML (there is no Markdown output).
 
 ## Contents
 
+- [Features](#features)
 - [Install](#install)
 - [Usage](#usage)
 - [What is checked](#what-is-checked)
@@ -26,6 +30,7 @@ Output formats: plain text and HTML (there is no Markdown output).
 - [Exit codes](#exit-codes)
 - [Security notes](#security-notes)
 - [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
 - [Development](#development)
 - [License](#license)
 
@@ -59,7 +64,7 @@ server-health-report --quiet                 # silent unless WARN/CRIT
 server-health-report --dry-run               # show what an alert run would do
 ```
 
-Sample output, using this repository's test fixtures:
+Sample output from a real run against this repository's test fixtures (fake `/proc` files and stubbed `df`, `ps`, `systemctl` and `openssl`, so no real server or certificate is shown). The script exited with code `2` (CRIT):
 
 ```text
 $ server-health-report --ssl ok.example.com,soon.example.com,urgent.example.com:8443
@@ -92,11 +97,15 @@ Checked: 2026-12-16 10:00:00 +0000
        node                 88.0% CPU, 3.1% MEM (pid 2001, deploy)
        mysqld               35.2% CPU, 22.4% MEM (pid 812, mysql)
        php-fpm8.3           12.8% CPU, 1.3% MEM (pid 902, www-data)
+       php-fpm8.3           4.1% CPU, 1.2% MEM (pid 901, www-data)
+       gzip                 2.0% CPU, 0.5% MEM (pid 4500, backup)
 
 == Top processes by memory ==
        java                 41.0% MEM, 0.0% CPU (pid 3100, root)
        mysqld               22.4% MEM, 35.2% CPU (pid 812, mysql)
        node                 3.1% MEM, 88.0% CPU (pid 2001, deploy)
+       php-fpm8.3           1.3% MEM, 12.8% CPU (pid 902, www-data)
+       php-fpm8.3           1.2% MEM, 4.1% CPU (pid 901, www-data)
 
 == Systemd ==
 [WARN] certbot.service      failed
@@ -355,6 +364,32 @@ The exit code reflects the checks even when `--quiet` hides the report or an ale
 **"refusing to use world-writable config file".** `chmod 600` the config file.
 
 **"unknown setting X".** The key is misspelled or not supported. See the configuration table above.
+
+## FAQ
+
+### Is Server Health Report free?
+
+Yes. It is a single bash file under the MIT licence, with no agent, no daemon and no dependencies beyond standard Linux tools.
+
+### Which Linux distributions does it support?
+
+It is written for Debian/Ubuntu and RHEL-family servers with systemd and needs bash 4.2 or newer, GNU coreutils and procps `ps`. The `updates` check uses apt, so it only works on Debian and Ubuntu.
+
+### Does it need root?
+
+No, not for most checks. It only reads system information and never restarts, installs or changes anything; some `df` mounts and process owners may be hidden from unprivileged users.
+
+### How do I get an email only when something is wrong?
+
+Run it from cron with `--quiet`: it prints nothing when every check passes, so cron only mails a report when there is a WARN or CRIT. You can also set `ALERT_CMD` to run mail, a chat webhook or a pager command. See [Alert hook](#alert-hook) and [Recipes](#recipes).
+
+### Can it check SSL certificate expiry?
+
+Yes. Pass `--ssl example.com,mail.example.com:993` (or set `SSL_DOMAINS`) and it warns or goes critical when a certificate is close to expiry, expired or unreachable. STARTTLS ports are not supported; use the implicit TLS ports.
+
+### Does it work with Nagios or other monitoring tools?
+
+It uses Nagios-style exit codes: `0` OK, `1` WARN, `2` CRIT and `3` UNKNOWN, so a monitoring agent or a deploy script can act on the result. See [Exit codes](#exit-codes).
 
 ## Development
 
