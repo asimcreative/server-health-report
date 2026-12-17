@@ -7,13 +7,13 @@ It prints plain text for the terminal, or a self-contained HTML body for email,
 and exits with Nagios-style codes. That makes it easy to call from cron, a
 monitoring agent or a deploy script.
 
+[![CI](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml/badge.svg)](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Bash 4.2+](https://img.shields.io/badge/bash-4.2%2B-4EAA25.svg)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
 
-Output formats: plain text and HTML (there is no Markdown output). Run the
-tests with `npx bats test/`.
+Output formats: plain text and HTML (there is no Markdown output).
 
 - **No agent, no daemon, no dependencies.** It is one file. It reads `/proc`
   and calls `df`, `ps`, `systemctl`, `openssl` and `apt-get` only if they are

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: bats + shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install bats and shellcheck
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bats shellcheck
+      - name: Syntax check
+        run: bash -n server-health-report.sh
+      - name: shellcheck
+        run: shellcheck server-health-report.sh test/stubs/*
+      - name: bats
+        run: bats test/

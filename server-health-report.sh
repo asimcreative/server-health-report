@@ -357,7 +357,7 @@ check_disks() {
     local s="Disks" fs size used avail cap mount pct w c seen=" " rows=0
     while IFS=$'\t' read -r fs size used avail cap mount; do
         skip_mount "$fs" "$mount" && continue
-        [[ $size =~ ^[0-9]+$ ]] && ((size > 0)) || continue
+        if ! [[ $size =~ ^[0-9]+$ ]] || ! ((size > 0)); then continue; fi
         [[ $seen == *" $mount "* ]] && continue # bind mounts show up twice
         seen+="$mount "
         pct=${cap%\%}
@@ -383,7 +383,7 @@ check_inodes() {
     while IFS=$'\t' read -r fs total used _ cap mount; do
         skip_mount "$fs" "$mount" && continue
         # btrfs, ZFS and some network filesystems do not report inodes.
-        [[ $total =~ ^[0-9]+$ ]] && ((total > 0)) || continue
+        if ! [[ $total =~ ^[0-9]+$ ]] || ! ((total > 0)); then continue; fi
         [[ $seen == *" $mount "* ]] && continue
         seen+="$mount "
         pct=${cap%\%}
