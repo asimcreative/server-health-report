@@ -1,29 +1,18 @@
 # server-health-report
 
-One bash script that answers "is this server OK?" in a single report: load,
-memory, swap, disks, inodes, top processes, failed systemd units, MySQL/MariaDB,
-Nginx and PHP-FPM status, TLS certificate expiry and pending security updates.
-It prints plain text for the terminal, or a self-contained HTML body for email,
-and exits with Nagios-style codes. That makes it easy to call from cron, a
-monitoring agent or a deploy script.
+One bash script that answers "is this server OK?" in a single report: load, memory, swap, disks, inodes, top processes, failed systemd units, MySQL/MariaDB, Nginx and PHP-FPM status, TLS certificate expiry and pending security updates. It prints plain text for the terminal, or a self-contained HTML body for email, and exits with Nagios-style codes. That makes it easy to call from cron, a monitoring agent or a deploy script.
 
-[![CI](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml/badge.svg)](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml/badge.svg)](https://github.com/asimcreative/server-health-report/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Bash 4.2+](https://img.shields.io/badge/bash-4.2%2B-4EAA25.svg)
 ![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
 ![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)
 
 Output formats: plain text and HTML (there is no Markdown output).
 
-- **No agent, no daemon, no dependencies.** It is one file. It reads `/proc`
-  and calls `df`, `ps`, `systemctl`, `openssl` and `apt-get` only if they are
-  present.
-- **Cron friendly.** `--quiet` prints nothing when all checks pass, so cron
-  only sends mail when something is wrong. The exit codes tell scripts how bad it is.
-- **Safe by default.** It only reads: no root needed for most checks, and
-  nothing is installed or restarted. The config file is parsed, never `source`d.
-- **Alert hook.** It runs any command (mail, chat webhook, pager) when the
-  status reaches WARN or CRIT.
+- **No agent, no daemon, no dependencies.** It is one file. It reads `/proc` and calls `df`, `ps`, `systemctl`, `openssl` and `apt-get` only if they are present.
+- **Cron friendly.** `--quiet` prints nothing when all checks pass, so cron only sends mail when something is wrong. The exit codes tell scripts how bad it is.
+- **Safe by default.** It only reads: no root needed for most checks, and nothing is installed or restarted. The config file is parsed, never `source`d.
+- **Alert hook.** It runs any command (mail, chat webhook, pager) when the status reaches WARN or CRIT.
 
 ## Contents
 
@@ -57,11 +46,7 @@ sudo install -m 755 server-health-report/server-health-report.sh /usr/local/bin/
 sudo install -m 600 server-health-report/server-health-report.conf.example /etc/server-health-report.conf
 ```
 
-Requirements: Linux, bash 4.2 or newer, GNU coreutils (`df`, `date -d`) and
-procps `ps`. Optional: `systemctl`, `openssl` (certificates), `timeout`, and
-`apt-get` (updates). It is written for Debian/Ubuntu and RHEL-family servers
-with systemd (the `updates` check is apt only). Busybox `ps` works, but busybox
-`date` cannot parse certificate dates.
+Requirements: Linux, bash 4.2 or newer, GNU coreutils (`df`, `date -d`) and procps `ps`. Optional: `systemctl`, `openssl` (certificates), `timeout`, and `apt-get` (updates). It is written for Debian/Ubuntu and RHEL-family servers with systemd (the `updates` check is apt only). Busybox `ps` works, but busybox `date` cannot parse certificate dates.
 
 ## Usage
 
@@ -138,10 +123,7 @@ Problems:
   - CRIT urgent.example.com:8443: expires in 3 days (2026-12-19)
 ```
 
-With `--format html` the same report becomes a complete HTML document with
-inline styles only (no external CSS, images or scripts). It has a coloured
-status banner, a problem list and one table per section, kept simple so mail
-clients such as Gmail and Outlook can render it. All values are HTML-escaped.
+With `--format html` the same report becomes a complete HTML document with inline styles only (no external CSS, images or scripts). It has a coloured status banner, a problem list and one table per section, kept simple so mail clients such as Gmail and Outlook can render it. All values are HTML-escaped.
 
 ## What is checked
 
@@ -157,10 +139,7 @@ clients such as Gmail and Outlook can render it. All values are HTML-escaped.
 | `ssl` | `openssl s_client` + `openssl x509 -enddate` | fewer than `SSL_WARN_DAYS` / `SSL_CRIT_DAYS` days left, expired (CRIT) or unreachable (WARN) |
 | `updates` | Ubuntu `apt-check`, else `apt-get -s upgrade` | at least `UPDATES_WARN` security updates pending; `/var/run/reboot-required` exists |
 
-Pseudo filesystems (tmpfs, overlay, squashfs, ...) and `/dev`, `/proc`,
-`/sys`, `/run`, `/snap` and Docker's layers are skipped. Bind mounts that show
-the same device twice are listed once. Units that are disabled are reported as
-information rather than failures.
+Pseudo filesystems (tmpfs, overlay, squashfs, ...) and `/dev`, `/proc`, `/sys`, `/run`, `/snap` and Docker's layers are skipped. Bind mounts that show the same device twice are listed once. Units that are disabled are reported as information rather than failures.
 
 ## Options
 
@@ -180,10 +159,7 @@ information rather than failures.
 
 ## Configuration
 
-Every setting has a default. You can override it in a config file, then in an
-environment variable named `HEALTH_<KEY>`, then with a flag (that order:
-the last one wins). A commented example covering every key is in
-[`server-health-report.conf.example`](server-health-report.conf.example).
+Every setting has a default. You can override it in a config file, then in an environment variable named `HEALTH_<KEY>`, then with a flag (that order: the last one wins). A commented example covering every key is in [`server-health-report.conf.example`](server-health-report.conf.example).
 
 ```sh
 # /etc/server-health-report.conf  (chmod 600)
@@ -221,15 +197,11 @@ HEALTH_DISK_WARN=70 HEALTH_TOP_N=0 server-health-report --checks disks,processes
 | `ALERT_CMD` | empty | Command to run when the status reaches `ALERT_ON` |
 | `ALERT_ON` | `warn` | `warn` or `crit` |
 
-The file format is `KEY=VALUE`, one per line. Values may be wrapped in single
-or double quotes, and `#` starts a comment. Unknown keys and malformed lines
-stop the script with exit code 3 and the line number, so a typo does not
-quietly fall back to a default.
+The file format is `KEY=VALUE`, one per line. Values may be wrapped in single or double quotes, and `#` starts a comment. Unknown keys and malformed lines stop the script with exit code 3 and the line number, so a typo does not quietly fall back to a default.
 
 ## Alert hook
 
-When the overall status is at least `ALERT_ON`, the script runs `ALERT_CMD`
-with `sh -c` after printing the report. The command receives:
+When the overall status is at least `ALERT_ON`, the script runs `ALERT_CMD` with `sh -c` after printing the report. The command receives:
 
 | Input | Content |
 | --- | --- |
@@ -241,8 +213,7 @@ with `sh -c` after printing the report. The command receives:
 | `HEALTH_REPORT_FILE` | path of a temporary copy of the report (mode 600, deleted afterwards) |
 | `HEALTH_REPORT_FORMAT` | `text` or `html` |
 
-The hook's output goes to stderr, so stdout only carries the report. If the
-hook fails, the script prints a warning but keeps the exit code of the checks.
+The hook's output goes to stderr, so stdout only carries the report. If the hook fails, the script prints a warning but keeps the exit code of the checks.
 
 ```sh
 # Plain mail
@@ -315,8 +286,7 @@ ALERT_CMD='{ printf "To: ops@example.com\nSubject: [%s] %s\nMIME-Version: 1.0\nC
 */10 * * * * /usr/local/bin/server-health-report -f html -o /var/www/status/health.html.tmp; mv /var/www/status/health.html.tmp /var/www/status/health.html
 ```
 
-**As a Nagios / Icinga / Zabbix check.** The exit codes follow the plugin
-convention:
+**As a Nagios / Icinga / Zabbix check.** The exit codes follow the plugin convention:
 
 ```sh
 /usr/local/bin/server-health-report --quiet --checks disks,inodes,services
@@ -354,79 +324,41 @@ WantedBy=timers.target
 | `2` | CRIT: at least one critical problem |
 | `3` | UNKNOWN: bad option, unreadable or invalid config, output file not writable |
 
-The exit code reflects the checks even when `--quiet` hides the report or an
-alert hook fails.
+The exit code reflects the checks even when `--quiet` hides the report or an alert hook fails.
 
 ## Security notes
 
-- **Read-only.** The script runs `df`, `ps`, `systemctl --failed`,
-  `systemctl is-active`, `openssl s_client` and `apt-get -s`. It does not
-  restart, install or change anything. `apt-get -s` only simulates an upgrade.
-- **No root needed** for most checks. Run it as an unprivileged user when you
-  can. Some `df` mounts and process owners may be hidden from unprivileged users.
-- **The config file is never executed.** It is parsed line by line as
-  `KEY=VALUE`. Unknown keys are rejected. A world-writable config file is
-  refused, because `ALERT_CMD` runs whatever it contains. Keep it `root:root`
-  and mode `600`, and keep webhook URLs or tokens in it (or in a separate
-  root-only file) rather than on the command line, where `ps` can show them.
-- **`ALERT_CMD` is a shell command** run by the same user as the script.
-  Anyone who can set it (config file, `HEALTH_ALERT_CMD` in the environment)
-  can run commands as that user. Do not let untrusted users set the
-  environment of a privileged cron job.
-- **Reports can reveal details** such as process names, users, mount points
-  and host names. Treat emailed reports as internal, and do not publish the
-  HTML file on a public web server.
-- **Certificate checks connect out** to each listed host and port with
-  `openssl s_client`, with SNI and a timeout. No data is sent beyond the TLS
-  handshake.
-- **Temporary files.** The alert copy of the report is created with `mktemp`
-  (mode 600) in `$TMPDIR` and deleted after the hook finishes.
+- **Read-only.** The script runs `df`, `ps`, `systemctl --failed`, `systemctl is-active`, `openssl s_client` and `apt-get -s`. It does not restart, install or change anything. `apt-get -s` only simulates an upgrade.
+- **No root needed** for most checks. Run it as an unprivileged user when you can. Some `df` mounts and process owners may be hidden from unprivileged users.
+- **The config file is never executed.** It is parsed line by line as `KEY=VALUE`. Unknown keys are rejected. A world-writable config file is refused, because `ALERT_CMD` runs whatever it contains. Keep it `root:root` and mode `600`, and keep webhook URLs or tokens in it (or in a separate root-only file) rather than on the command line, where `ps` can show them.
+- **`ALERT_CMD` is a shell command** run by the same user as the script. Anyone who can set it (config file, `HEALTH_ALERT_CMD` in the environment) can run commands as that user. Do not let untrusted users set the environment of a privileged cron job.
+- **Reports can reveal details** such as process names, users, mount points and host names. Treat emailed reports as internal, and do not publish the HTML file on a public web server.
+- **Certificate checks connect out** to each listed host and port with `openssl s_client`, with SNI and a timeout. No data is sent beyond the TLS handshake.
+- **Temporary files.** The alert copy of the report is created with `mktemp` (mode 600) in `$TMPDIR` and deleted after the hook finishes.
 
 ## Troubleshooting
 
-**Every certificate says "could not fetch the certificate".** Run
-`openssl s_client -connect example.com:443 -servername example.com </dev/null`
-by hand. Common causes: outbound 443 blocked by a firewall, DNS not resolving
-on the server, or a port that needs STARTTLS (25, 587, 143). STARTTLS is not
-supported, so use the implicit TLS ports instead (465, 993, 995).
+**Every certificate says "could not fetch the certificate".** Run `openssl s_client -connect example.com:443 -servername example.com </dev/null` by hand. Common causes: outbound 443 blocked by a firewall, DNS not resolving on the server, or a port that needs STARTTLS (25, 587, 143). STARTTLS is not supported, so use the implicit TLS ports instead (465, 993, 995).
 
-**"cannot parse the expiry date".** Certificate dates are parsed with GNU
-`date -d`. Busybox and BSD `date` cannot do it. Install coreutils.
+**"cannot parse the expiry date".** Certificate dates are parsed with GNU `date -d`. Busybox and BSD `date` cannot do it. Install coreutils.
 
-**Services says "no MySQL/MariaDB, Nginx or PHP-FPM found" but they are
-installed.** Auto-detection looks for `mysql`, `mysqld`, `mariadb`, `nginx`
-and `php*-fpm` service units. For other names, list them:
-`SERVICES="nginx percona-server php-fpm"`.
+**Services says "no MySQL/MariaDB, Nginx or PHP-FPM found" but they are installed.** Auto-detection looks for `mysql`, `mysqld`, `mariadb`, `nginx` and `php*-fpm` service units. For other names, list them: `SERVICES="nginx percona-server php-fpm"`.
 
-**A service shows CRIT although it is intentionally stopped.** Disable it
-(`systemctl disable ...`) and it is shown as information. Or list only the
-services you care about in `SERVICES`.
+**A service shows CRIT although it is intentionally stopped.** Disable it (`systemctl disable ...`) and it is shown as information. Or list only the services you care about in `SERVICES`.
 
-**A mount I do not care about keeps warning.** Give it its own thresholds in
-`DISK_THRESHOLDS`, or exclude it with `DISK_EXCLUDE_MOUNTS`, for example
-`'^/(dev|proc|sys|run|snap)(/|$)|^/media/'`.
+**A mount I do not care about keeps warning.** Give it its own thresholds in `DISK_THRESHOLDS`, or exclude it with `DISK_EXCLUDE_MOUNTS`, for example `'^/(dev|proc|sys|run|snap)(/|$)|^/media/'`.
 
-**Cron runs it but nothing arrives.** Cron uses a minimal `PATH`. Use the
-full path to the script, set `MAILTO`, and check that local mail works
-(`echo test | mail -s test you@example.com`). With `--quiet`, a healthy run
-prints nothing, which is expected.
+**Cron runs it but nothing arrives.** Cron uses a minimal `PATH`. Use the full path to the script, set `MAILTO`, and check that local mail works (`echo test | mail -s test you@example.com`). With `--quiet`, a healthy run prints nothing, which is expected.
 
-**Load is CRIT on a big machine that feels fine.** Thresholds are per CPU
-(load / CPU count). Raise `LOAD_WARN`/`LOAD_CRIT` for batch servers that run
-hot by design.
+**Load is CRIT on a big machine that feels fine.** Thresholds are per CPU (load / CPU count). Raise `LOAD_WARN`/`LOAD_CRIT` for batch servers that run hot by design.
 
 **"refusing to use world-writable config file".** `chmod 600` the config file.
 
-**"unknown setting X".** The key is misspelled or not supported. See the
-configuration table above.
+**"unknown setting X".** The key is misspelled or not supported. See the configuration table above.
 
 ## Development
 
-Tests use [bats](https://github.com/bats-core/bats-core) and never touch the
-host they run on. `/proc` is replaced with fixture files under
-`test/fixtures`. `df`, `ps`, `systemctl`, `pgrep`, `openssl`, `apt-get` and
-`apt-check` are replaced with stubs from `test/stubs`, placed first on `PATH`.
-Time and host name are fixed through `HEALTH_NOW` and `HEALTH_HOSTNAME`.
+Tests use [bats](https://github.com/bats-core/bats-core) and never touch the host they run on. `/proc` is replaced with fixture files under `test/fixtures`. `df`, `ps`, `systemctl`, `pgrep`, `openssl`, `apt-get` and `apt-check` are replaced with stubs from `test/stubs`, placed first on `PATH`. Time and host name are fixed through `HEALTH_NOW` and `HEALTH_HOSTNAME`.
 
 ```sh
 npx bats test/                 # or: bats test/
