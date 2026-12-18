@@ -181,6 +181,11 @@ validate_settings() {
     local item re_item='^/[^=]*=[0-9]+([.][0-9]+)?:[0-9]+([.][0-9]+)?$'
     for item in $DISK_THRESHOLDS; do
         [[ $item =~ $re_item ]] || die "DISK_THRESHOLDS entry '$item' must look like /mount=WARN:CRIT"
+        w=${item##*=}
+        c=${w#*:}
+        w=${w%%:*}
+        awk -v w="$w" -v c="$c" 'BEGIN { exit !(w <= c) }' ||
+            die "DISK_THRESHOLDS entry '$item': WARN ($w) must not be above CRIT ($c)"
     done
     local check
     for check in ${CHECKS//,/ }; do
