@@ -172,6 +172,10 @@ write_config() {
     run bash "$SCRIPT" -c "$T/test.conf" --checks disks
     [ "$status" -eq 3 ]
     [[ "$output" == *"must look like /mount=WARN:CRIT"* ]]
+    write_config 'DISK_THRESHOLDS="/backup=95:80"'
+    run bash "$SCRIPT" -c "$T/test.conf" --checks disks
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"DISK_THRESHOLDS entry '/backup=95:80': WARN (95) must not be above CRIT (80)"* ]]
 }
 
 @test "inodes: filesystems without inode counts are skipped" {

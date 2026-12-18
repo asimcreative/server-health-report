@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- A `DISK_THRESHOLDS` entry with WARN above CRIT (such as `/backup=95:80`) is now rejected with exit code 3, as the global `DISK_WARN`/`DISK_CRIT` pair already was. Before, it was accepted and the mount went straight to CRIT without ever showing WARN.
+
 ## 1.0.1 - 2026-12-16
 
 ### Changed
