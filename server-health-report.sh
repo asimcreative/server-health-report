@@ -11,7 +11,7 @@ set -o pipefail
 # Parseable output from ps, df, sort and awk (decimal point, English words).
 export LC_ALL=C
 
-VERSION="1.0.1"
+VERSION="1.0.2"
 PROG="server-health-report"
 
 # Exit codes follow the Nagios plugin convention.
