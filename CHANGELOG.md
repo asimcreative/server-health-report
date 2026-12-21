@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - A `DISK_THRESHOLDS` entry with WARN above CRIT (such as `/backup=95:80`) is now rejected with exit code 3, as the global `DISK_WARN`/`DISK_CRIT` pair already was. Before, it was accepted and the mount went straight to CRIT without ever showing WARN.
+- The alert was not sent when the temporary copy of the report could not be created, or when `--output` could not be written, for example on a full disk. That is when an alert matters most. The alert command now always runs and gets the report on stdin; without a temporary file `HEALTH_REPORT_FILE` is empty.
 
 ## 1.0.1 - 2026-12-16
 

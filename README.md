@@ -219,7 +219,7 @@ When the overall status is at least `ALERT_ON`, the script runs `ALERT_CMD` with
 | `HEALTH_HOST` | host name |
 | `HEALTH_SUMMARY` | e.g. `CRIT (2 critical, 1 warning)` |
 | `HEALTH_PROBLEMS` | one `STATUS label: value` line per problem |
-| `HEALTH_REPORT_FILE` | path of a temporary copy of the report (mode 600, deleted afterwards) |
+| `HEALTH_REPORT_FILE` | path of a temporary copy of the report (mode 600, deleted afterwards); empty when it could not be written, for example on a full disk |
 | `HEALTH_REPORT_FORMAT` | `text` or `html` |
 
 The hook's output goes to stderr, so stdout only carries the report. If the hook fails, the script prints a warning but keeps the exit code of the checks.
