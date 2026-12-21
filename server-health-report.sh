@@ -715,17 +715,20 @@ run_alert() {
         warn "dry run: status $(status_name "$WORST"), would run alert command: $ALERT_CMD"
         return 0
     fi
-    if ! file=$(mktemp "${TMPDIR:-/tmp}/server-health-report.XXXXXX"); then
-        warn "cannot create a temporary file, alert not sent"
-        return 0
+    # A full disk is a reason to alert, so go on without the file if it cannot
+    # be written; the report still arrives on stdin.
+    file=$(mktemp "${TMPDIR:-/tmp}/server-health-report.XXXXXX" 2>/dev/null) || file=""
+    if [[ -n $file ]] && ! printf '%s\n' "$report" 2>/dev/null >"$file"; then
+        rm -f "$file"
+        file=""
     fi
-    printf '%s\n' "$report" >"$file"
+    [[ -n $file ]] || warn "cannot write a temporary file, HEALTH_REPORT_FILE is empty for the alert command"
     problems=$(printf '%s\n' "${PROBLEMS[@]}")
     HEALTH_STATUS=$(status_name "$WORST") HEALTH_HOST=$HOST HEALTH_SUMMARY=$(summary_line) \
         HEALTH_PROBLEMS=$problems HEALTH_REPORT_FILE=$file HEALTH_REPORT_FORMAT=$FORMAT \
-        sh -c "$ALERT_CMD" <"$file" >&2
+        sh -c "$ALERT_CMD" < <(printf '%s\n' "$report" 2>/dev/null) >&2
     rc=$?
-    rm -f "$file"
+    [[ -z $file ]] || rm -f "$file"
     ((rc == 0)) || warn "alert command failed with exit code $rc"
 }
 
@@ -818,7 +821,7 @@ main() {
         "check_$check"
     done
 
-    local report
+    local report write_failed=0
     if [[ $FORMAT == html ]]; then
         report=$(render_html)
     else
@@ -828,13 +831,17 @@ main() {
     if ((OPT_QUIET && WORST == 0)); then
         :
     elif [[ -n $OPT_OUTPUT ]] && ((!OPT_DRY_RUN)); then
-        printf '%s\n' "$report" >"$OPT_OUTPUT" || die "cannot write $OPT_OUTPUT"
+        if ! printf '%s\n' "$report" >"$OPT_OUTPUT"; then
+            warn "cannot write $OPT_OUTPUT"
+            write_failed=1
+        fi
     else
         ((OPT_DRY_RUN)) && [[ -n $OPT_OUTPUT ]] && warn "dry run: printing instead of writing $OPT_OUTPUT"
         printf '%s\n' "$report"
     fi
 
     run_alert "$report"
+    ((write_failed)) && return "$EXIT_UNKNOWN"
 
     case $WORST in
         0) return "$EXIT_OK" ;;

@@ -402,6 +402,25 @@ SH
     [[ "$output" == *"alert command failed with exit code 4"* ]]
 }
 
+@test "alert: is still sent when the report cannot be written to disk" {
+    write_config "ALERT_CMD='cat >$T/alert-body.txt; echo \"file=[\$HEALTH_REPORT_FILE]\" >$T/alert-file.txt'"
+    export HEALTH_PROC_DIR="$FIX/proc-busy"
+
+    # No usable temporary directory.
+    TMPDIR="$T/missing" run bash "$SCRIPT" -c "$T/test.conf" --checks memory
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"HEALTH_REPORT_FILE is empty"* ]]
+    grep -q '^Server health report: web1.example.com$' "$T/alert-body.txt"
+    [ "$(cat "$T/alert-file.txt")" = "file=[]" ]
+
+    # --output cannot be written: exit 3, but the alert goes out first.
+    rm "$T/alert-body.txt"
+    run bash "$SCRIPT" -c "$T/test.conf" --checks memory --output "$T/missing/report.txt"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"cannot write $T/missing/report.txt"* ]]
+    grep -q '^Server health report: web1.example.com$' "$T/alert-body.txt"
+}
+
 @test "--dry-run prints the report but skips --output and the alert" {
     export HEALTH_PROC_DIR="$FIX/proc-busy"
     export HEALTH_ALERT_CMD="echo fired > \"$T/fired.txt\""
