@@ -567,7 +567,9 @@ check_updates() {
             return
         fi
         total=$(grep -c '^Inst ' <<<"$out")
-        security=$(grep '^Inst ' <<<"$out" | grep -ci 'security')
+        # Look for "security" in the archive, "(1.2 Debian-Security:12/...)", not
+        # in the package name: libmodsecurity3 is not a security update as such.
+        security=$(grep -ci '^Inst [^(]*([^)]*security' <<<"$out")
     fi
     if [[ -z $security ]]; then
         add_row "$s" INFO "Updates" "not an apt-based system, skipped"

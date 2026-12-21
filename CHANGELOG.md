@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A `DISK_THRESHOLDS` entry with WARN above CRIT (such as `/backup=95:80`) is now rejected with exit code 3, as the global `DISK_WARN`/`DISK_CRIT` pair already was. Before, it was accepted and the mount went straight to CRIT without ever showing WARN.
 - The alert was not sent when the temporary copy of the report could not be created, or when `--output` could not be written, for example on a full disk. That is when an alert matters most. The alert command now always runs and gets the report on stdin; without a temporary file `HEALTH_REPORT_FILE` is empty.
+- `updates` without Ubuntu's `apt-check`: a normal update of a package with "security" in its name, such as `libmodsecurity3`, was counted as a security update and gave a WARN. Only the archive the update comes from counts now.
 
 ## 1.0.1 - 2026-12-16
 
