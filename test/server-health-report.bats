@@ -312,6 +312,18 @@ write_config() {
     [[ "$output" == *"[ OK ] Security updates     2 pending"* ]]
 }
 
+@test "updates: a package named ...security... is not a security update" {
+    cat >"$T/sim.txt" <<'SIM'
+Inst libmodsecurity3 [3.0.9-1] (3.0.9-1+deb12u1 Debian:12.8/stable [amd64])
+Inst openssl [3.0.11-1~deb12u2] (3.0.15-1~deb12u1 Debian-Security:12/stable-security [amd64])
+Inst curl [8.5.0-2ubuntu10.5] (8.5.0-2ubuntu10.6 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+SIM
+    STUB_APT_SIM="$T/sim.txt" run bash "$SCRIPT" --checks updates
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[WARN] Security updates     2 pending"* ]]
+    [[ "$output" == *"       All updates          3 pending"* ]]
+}
+
 @test "updates: Ubuntu apt-check, reboot-required flag and failures" {
     cp "$STUBS/apt-check" "$T/no-apt-check"
     touch "$HEALTH_REBOOT_FILE"
